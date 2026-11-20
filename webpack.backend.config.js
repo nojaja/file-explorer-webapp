@@ -6,7 +6,7 @@ const __dirname = path.dirname(__filename);
 
 export default {
   entry: './src/backend/index.js',
-  devtool: 'source-map', // pkgバイナリでの実行時はinline-source-map不可
+  devtool: 'source-map', // SEAバイナリでの実行時はinline-source-map不可
   target: 'node',
   mode: 'production',
   output: {
