@@ -12,13 +12,14 @@ import request from 'supertest';
 const endpoint = 'https://mock-oauth.example.invalid';
 const clientSecret = 'dummy-client-secret-never-in-a-log';
 const code = 'dummy-authorization-code-never-in-a-log';
-const state = 'dummy-oauth-state-never-in-a-log';
+const gitlabStart = '/audit/auth/gitlab';
+const gitlabCallback = '/audit/auth/callback';
 const tokens = {
   access_token: 'dummy-access-token-actual-value',
   refresh_token: 'dummy-refresh-token-actual-value',
   id_token: 'dummy-id-token-actual-value'
 };
-const credentials = { clientSecret, clientId: 'dummy', callbackUrl: 'http://localhost/audit/auth/callback' };
+const credentials = { clientSecret, clientId: 'dummy', callbackUrl: 'http://localhost' + gitlabCallback };
 const hydraCallback = '/audit/auth/hydra/callback';
 const hydraFailure = '/audit/?error=hydra_auth';
 const providerConfig = {
@@ -102,6 +103,7 @@ before(async () => {
 beforeEach(() => {
   logs.length = 0;
   fetchCalls.length = 0;
+  nextFetchResponse = undefined;
 });
 
 after(() => {
@@ -120,10 +122,88 @@ function expectSecretsAbsent(lines, values) {
   }
 }
 
+function requestGitLab(agent, route) {
+  return agent.get(route).set('Host', new URL(credentials.callbackUrl).host);
+}
+
+async function startGitLab(agent) {
+  const start = await requestGitLab(agent, gitlabStart).expect(302);
+  const authorization = new URL(start.headers.location);
+  assert.equal(authorization.origin + authorization.pathname, endpoint + '/oauth/authorize');
+  assert.equal(authorization.searchParams.get('response_type'), 'code');
+  assert.equal(authorization.searchParams.get('client_id'), providerConfig.gitlab.GITLAB_CLIENT_ID);
+  assert.equal(authorization.searchParams.get('redirect_uri'), providerConfig.gitlab.GITLAB_CALLBACK_URL);
+  assert.equal(authorization.searchParams.get('scope'), 'read_user');
+  const state = authorization.searchParams.get('state');
+  assert.ok(state, 'GitLab authorization must include state');
+  return state;
+}
+
+test('GitLab rejects missing or malformed state before exchanging a code', async () => {
+  for (const state of [undefined, 'different-state', ['first', 'second']]) {
+    const agent = request.agent(app);
+    await requestGitLab(agent, gitlabStart).expect(302);
+    nextFetchResponse = new Response(null, { status: 400 });
+    const response = await requestGitLab(agent, gitlabCallback).query({ code, state });
+    assert.equal(fetchCalls.length, 0, 'invalid state must not reach GitLab');
+    assert.equal(response.status, 400);
+    const debug = await agent.get('/audit/auth/debug').expect(200);
+    assert.equal(debug.body.isAuthenticated, false);
+  }
+});
+
+test('GitLab binds state to the current login and browser session', async () => {
+  const agent = request.agent(app);
+  const otherAgent = request.agent(app);
+  const oldState = await startGitLab(agent);
+  const state = await startGitLab(agent);
+  assert.notEqual(oldState, state);
+  await startGitLab(otherAgent);
+  await requestGitLab(otherAgent, gitlabCallback).query({ code, state }).expect(400);
+  await requestGitLab(agent, gitlabCallback).query({ code, state: oldState }).expect(400);
+  await requestGitLab(agent, gitlabCallback).set('Host', 'other.example.invalid').query({ code, state }).expect(400);
+  assert.equal(fetchCalls.length, 0);
+  await requestGitLab(agent, gitlabCallback).query({ code, state }).expect(302).expect('Location', '/audit/');
+});
+
+test('GitLab rejects expired state before exchanging a code', async (t) => {
+  const agent = request.agent(app);
+  const state = await startGitLab(agent);
+  const future = Date.now() + 10 * 60 * 1000;
+  t.mock.method(Date, 'now', () => future);
+  await requestGitLab(agent, gitlabCallback).query({ code, state }).expect(400);
+  assert.equal(fetchCalls.length, 0);
+});
+
+test('GitLab login start rejects callback parameters without exchanging a code', async (t) => {
+  const exchange = t.mock.method(oauth.OAuth2.prototype, 'getOAuthAccessToken', (...args) => {
+    args.at(-1)(new Error('unexpected token exchange'));
+  });
+  const response = await requestGitLab(request(app), gitlabStart).query({ code });
+  assert.equal(exchange.mock.callCount(), 0);
+  assert.equal(fetchCalls.length, 0);
+  assert.equal(response.status, 400);
+});
+
+test('GitLab consumes state once even when callbacks arrive concurrently', async () => {
+  const agent = request.agent(app);
+  const state = await startGitLab(agent);
+  const query = { code, state };
+  const responses = await Promise.all([
+    requestGitLab(agent, gitlabCallback).query(query),
+    requestGitLab(agent, gitlabCallback).query(query)
+  ]);
+  assert.deepEqual(responses.map(response => response.status).sort(), [302, 400]);
+  await requestGitLab(agent, gitlabCallback).query(query).expect(400);
+  assert.equal(fetchCalls.filter(([url]) => url.endsWith('/gitlab/token')).length, 1);
+  const debug = await agent.get('/audit/auth/debug').expect(200);
+  assert.equal(debug.body.isAuthenticated, true);
+});
+
 test('GitLab masks credentials and retains a server-generated correlation ID', async () => {
   const agent = request.agent(app);
-  await agent.get('/audit/auth/gitlab').expect(302);
-  const response = await agent.get('/audit/auth/callback')
+  const state = await startGitLab(agent);
+  const response = await requestGitLab(agent, gitlabCallback)
     .query({ code, state })
     .set('X-Request-Id', 'forged-request-id')
     .expect(302);
@@ -140,6 +220,7 @@ test('GitLab masks credentials and retains a server-generated correlation ID', a
   const tokenBody = JSON.parse(tokenRequest[1].body);
   assert.equal(tokenBody.code, code);
   assert.equal(tokenBody.client_secret, clientSecret);
+  assert.equal(tokenBody.redirect_uri, providerConfig.gitlab.GITLAB_CALLBACK_URL);
 });
 
 async function startHydra(agent) {
@@ -154,7 +235,7 @@ async function startHydra(agent) {
 test('the shared callback rejects Hydra and makes no upstream request', async () => {
   const agent = request.agent(app);
   const loginState = await startHydra(agent);
-  const response = await agent.get('/audit/auth/callback').query({ code, state: loginState });
+  const response = await agent.get(gitlabCallback).query({ code, state: loginState });
   assert.equal(fetchCalls.length, 0, 'the shared callback must not contact Hydra');
   assert.equal(response.status, 400);
 });
@@ -219,9 +300,10 @@ test('upstream failures, malformed JSON and URL query strings do not log raw dat
   const malformedSecret = 'malformed-json-contains-this-secret';
   const urlSecret = 'static-query-contains-this-secret';
   const agent = request.agent(app);
-  await agent.get('/audit/auth/gitlab').expect(302);
+  const state = await startGitLab(agent);
   nextFetchResponse = new Response(echoedSecret, { status: 400 });
-  await agent.get('/audit/auth/callback').query({ code, state });
+  await requestGitLab(agent, gitlabCallback).query({ code, state });
+  await requestGitLab(agent, gitlabCallback).query({ code, state }).expect(400);
   await request(app).post('/audit/api/rename').type('json')
     .send(`{"access_token":"${malformedSecret}"`).expect(500);
   await request(app).get(`/audit/styles/base.css?redirect=${providerConfig.hydra.HYDRA_AUTH_URL_INTERNAL}&access_token=${urlSecret}`)

@@ -1,5 +1,6 @@
+import { randomBytes } from "node:crypto";
+import { promisify } from "node:util";
 import express from "express";
-import GitLabStrategy from "passport-gitlab2";
 import OAuth2Strategy from "passport-oauth2";
 import passport from "passport";
 import { getGitLabToken, getGitLabUserInfo } from "../util/gitlabTokenHelper.js";
@@ -12,6 +13,8 @@ import { logger } from '../util/logger.js';
 //デバッグ用のsourceMap設定
 sourceMapSupport.install();
 const router = express.Router();
+const gitlabStateLifetimeMs = 10 * 60 * 1000;
+const gitlabCallbacksInProgress = new Set();
 
 // ユーザー情報正規化ヘルパー群（モジュールスコープに移動して route 内の複雑度を下げる）
 function _normalizeHydra(u) {
@@ -73,50 +76,34 @@ router.get("/github", (req, res, next) => {
   })(req, res, next);
 });
 // Gitlab認証開始
-router.get("/gitlab", (req, res, next) => {
-  // セッションを初期化（必要な場合）
+router.get("/gitlab", (req, res) => {
+  if (req.query.code !== undefined) return res.sendStatus(400);
   if (!req.session) {
     logger.error('oauth.session.unavailable', { req, provider: 'gitlab', status: 500 });
     return res.status(500).send('セッション初期化エラー');
   }
-  
-  // passport-oauth2が期待する形式でsessionにoauth2オブジェクトを初期化
-  if (!req.session.oauth2) {
-    req.session.oauth2 = {};
-  }
-  // FQDNからGitLab認証設定を取得
-  const fqdn = req?.headers?.host || (typeof window !== 'undefined' ? window.location.host : 'default');
+  const fqdn = req.headers.host;
   const gitlabConfig = getAuthProviderConfig(fqdn, 'gitlab');
-  if (!gitlabConfig || !gitlabConfig.enabled) {
+  if (!gitlabConfig?.enabled) {
     logger.warn('oauth.config.unavailable', { req, provider: 'gitlab', status: 403 });
     return res.status(403).send('GitLab認証はこのFQDNで利用できません');
   }
-  // セッションにGitLab URL情報を保存
-  req.session.gitlabUrls = {
-    gitlabInternalUrl: gitlabConfig.GITLAB_URL_INTERNAL,
-    gitlabBrowserUrl: gitlabConfig.GITLAB_URL
+  const state = randomBytes(32).toString('base64url');
+  const authorization = new URL(gitlabConfig.GITLAB_URL.replace(/\/+$/, '') + '/oauth/authorize');
+  authorization.search = new URLSearchParams({
+    response_type: 'code',
+    client_id: gitlabConfig.GITLAB_CLIENT_ID,
+    redirect_uri: gitlabConfig.GITLAB_CALLBACK_URL,
+    scope: 'read_user',
+    state
+  }).toString();
+  req.session.gitlabLogin = {
+    state,
+    host: fqdn,
+    expiresAt: Date.now() + gitlabStateLifetimeMs
   };
-  // 必要なら他の設定値もセッションに保存可能
-  req.session.gitlabAuthConfig = gitlabConfig;
   logger.info('oauth.authorization.started', { req, provider: 'gitlab' });
-
-  // Strategyを都度登録（FQDNごとに設定値が異なるため）
-  passport.use("gitlab", new GitLabStrategy({
-    clientID: gitlabConfig.GITLAB_CLIENT_ID,
-    clientSecret: gitlabConfig.GITLAB_CLIENT_SECRET,
-    callbackURL: gitlabConfig.GITLAB_CALLBACK_URL,
-    baseURL: gitlabConfig.GITLAB_URL,
-    tokenURL: gitlabConfig.GITLAB_URL_INTERNAL + "/oauth/token",
-    authorizationURL: gitlabConfig.GITLAB_URL + "/oauth/authorize",
-    scope: ["read_user"]
-  }, (accessToken, refreshToken, profile, done) => {
-    logger.info('oauth.passport.succeeded', { provider: 'gitlab', secrets: { accessToken, refreshToken } });
-    return done(null, profile);
-  }));
-
-  passport.authenticate("gitlab", {
-    scope: ['read_user']
-  })(req, res, next);
+  return res.redirect(authorization.href);
 });
 
 // hydra認証開始
@@ -218,39 +205,39 @@ router.get("/consent", async (req, res) => {
 
 // GitLab認証コールバック
 router.get("/callback", async (req, res, next) => {
-  const code = req.query.code;
-  if (!code) return next();
-  if (!req.session?.gitlabUrls) return res.sendStatus(400);
+  const { code, state } = req.query;
+  if (code === undefined) return next();
+  if (typeof code !== 'string' || !code) return res.sendStatus(400);
+  const sessionId = req.sessionID;
+  if (!req.session?.gitlabLogin || gitlabCallbacksInProgress.has(sessionId)) return res.sendStatus(400);
 
+  gitlabCallbacksInProgress.add(sessionId);
   try {
-    const handled = await _processGitLabCallback(req, res, code);
+    if (!(await _consumeGitLabState(req, state))) return res.sendStatus(400);
+    const gitlabConfig = getAuthProviderConfig(req.headers.host, 'gitlab');
+    if (!gitlabConfig?.enabled) return res.sendStatus(403);
+
+    const handled = await _handleGitLabCallback(req, res, code, gitlabConfig);
     if (!handled) return next();
     return undefined;
   } catch (err) {
     return next(err);
+  } finally {
+    gitlabCallbacksInProgress.delete(sessionId);
   }
 });
 
-// helper: GitLab callback 専用ラッパー
-async function _processGitLabCallback(req, res, code) {
-  try {
-    const fqdn = req?.headers?.host || (typeof window !== 'undefined' ? window.location.host : 'default');
-    let gitlabConfig = req.session.gitlabAuthConfig;
-    if (!gitlabConfig) gitlabConfig = getAuthProviderConfig(fqdn, 'gitlab');
-    if (!gitlabConfig) {
-      logger.warn('oauth.config.unavailable', { req, provider: 'gitlab' });
-      const prefix = (global?.config?.rootPrefix || '/').replace(/\/+$/, '');
-      res.redirect(prefix + "/?error=gitlab_config");
-      return true;
-    }
-    const handled = await _handleGitLabCallback(req, res, code, gitlabConfig);
-    return !!handled;
-  } catch (error) {
-    logger.error('oauth.callback.failed', { req, provider: 'gitlab', error });
-    const prefix = (global?.config?.rootPrefix || '/').replace(/\/+$/, '');
-    res.redirect(prefix +"/?error=gitlab_auth");
-    return true;
-  }
+async function _consumeGitLabState(req, state) {
+  if (typeof state !== 'string' || !state) return false;
+
+  // 並行リクエストは同じセッションの古いコピーを持つことがある。
+  await promisify(req.session.reload).call(req.session);
+  const login = req.session.gitlabLogin;
+  if (!login || login.host !== req.headers.host || login.expiresAt <= Date.now() || login.state !== state) return false;
+
+  delete req.session.gitlabLogin;
+  await promisify(req.session.save).call(req.session);
+  return true;
 }
 
 // Hydra認証コールバック専用
@@ -286,6 +273,7 @@ router.get("/logout", (req, res) => {
     req.session.isAuthenticated = false;
     req.session.user = null;
     req.session.accessToken = null;
+    delete req.session.gitlabLogin;
   }
   
   // Passport認証をログアウト
@@ -368,6 +356,7 @@ async function _handleGitLabCallback(req, res, code, gitlabConfig) {
     });
     const userData = await getGitLabUserInfo(req, tokenData.access_token);
 
+    await promisify(req.session.reload).call(req.session);
     req.session.user = userData;
     req.session.accessToken = tokenData.access_token;
     req.session.isAuthenticated = true;
