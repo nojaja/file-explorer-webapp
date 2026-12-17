@@ -2,7 +2,7 @@
 import { getHydraUserInfo } from "../util/hydraTokenHelper.js";
 import { logger } from "../util/logger.js";
 import { isEmailAuthorized, getUserByEmail } from "../services/userService.js";
-import { canUserAccess, canUserPerformAction, getRootPathById, getUserPermissions } from "../services/authorizationService.js";
+import { canUserAccess, canUserPerformAction, getDefaultRootPath, getRootPathById, getUserPermissions } from "../services/authorizationService.js";
 
 // ユーザーEmail抽出ヘルパー（モジュールスコープで共通利用）
 function _extractEmailFromReq(req) {
@@ -234,7 +234,7 @@ export async function fullAccessAuthMiddleware(req, res, next) {
     });
 }
 
-export function createRootPathAuthorizationMiddleware(action, resolveRootPathId) {
+export function createRootPathAuthorizationMiddleware(action, resolveRootPathId = _resolveQueryRootPathId) {
     return (req, res, next) => {
         const noAuthRequired = global.authList?.noAuthRequired === true;
         const email = _extractEmailFromReq(req);
@@ -244,7 +244,7 @@ export function createRootPathAuthorizationMiddleware(action, resolveRootPathId)
         }
 
         const rootPathId = resolveRootPathId(req);
-        if (typeof rootPathId !== 'string' || !getRootPathById(rootPathId)) {
+        if (typeof rootPathId !== 'string' || !rootPathId || !getRootPathById(rootPathId)) {
             return res.status(400).json({ error: '有効な保存領域 ID を指定してください。' });
         }
         if (!noAuthRequired && canUserPerformAction(email, action, rootPathId) !== true) {
@@ -253,6 +253,15 @@ export function createRootPathAuthorizationMiddleware(action, resolveRootPathId)
         }
 
         req.authorizedRootPathId = rootPathId;
+        if (noAuthRequired) {
+            logger.info('auth.not_required', { req, provider: 'none' });
+        } else {
+            logger.info('auth.action.allowed', { req });
+        }
         return next();
     };
+}
+
+function _resolveQueryRootPathId(req) {
+    return req.query.rootPathId ?? req.session?.selectedRootPathId ?? getDefaultRootPath()?.id;
 }

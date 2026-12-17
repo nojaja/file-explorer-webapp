@@ -1,134 +1,70 @@
 import path from "path";
-import fsSync from "fs";
+import fs from "fs/promises";
+import { createReadStream } from "fs";
+import { pipeline } from "stream/promises";
 import archiver from "archiver";
-import { getRootPathById, getDefaultRootPath } from "./authorizationService.js";
+import { getRootPathById } from "./authorizationService.js";
+import { resolveStorageTarget, StoragePathError } from "./storagePath.js";
 
-// --- Functional Domain Modeling 型定義 ---
-/** @typedef {string & { readonly brand: 'RelPath' }} RelPath */
-/** @typedef {string & { readonly brand: 'RootPathId' }} RootPathId */
-/** @typedef {string & { readonly brand: 'AbsPath' }} AbsPath */
-/**
- * 成功/失敗を表すResult型
- * @template T
- * @typedef {{ ok: true, value: T } | { ok: false, error: Error }} Result
- */
-// --- スマートコンストラクタ: パス検証 ---
-/**
- * ROOT_PATH配下の安全な絶対パスを生成（パストラバーサル防止）
- * @param {string} ROOT_PATH
- * @param {string} relPath
- * @returns {Result<string>} 絶対パス or エラー
- */
-function createAbsPath(ROOT_PATH, relPath) {
-  const normalizedRelPath = path.normalize(relPath).replace(/^([/\\])+/, '');
-  if (normalizedRelPath.includes('..')) {
-    return { ok: false, error: new Error('不正なパス指定です。') };
-  }
-  const absPath = path.join(ROOT_PATH, normalizedRelPath);
-  const resolvedAbsPath = path.resolve(absPath);
-  const resolvedRootPath = path.resolve(ROOT_PATH);
-  if (!resolvedAbsPath.startsWith(resolvedRootPath)) {
-    return { ok: false, error: new Error('不正なパスへのアクセス。') };
-  }
-  return { ok: true, value: resolvedAbsPath };
+export function downloadFile(req, res) {
+  return _download(req, res, false);
 }
 
-export async function downloadFile(req, res) {
-  try {
-    const relPath = req.query.path;
-    const rootPathId = req.query.rootPathId || req.session?.selectedRootPathId;
-    
-    if (!relPath) return res.status(400).json({ error: "path必須" });
-    
-    // ROOT_PATH IDが指定されていない場合はデフォルトを使用
-    let targetRootPathId = rootPathId;
-    if (!targetRootPathId) {
-      const defaultRootPath = getDefaultRootPath();
-      targetRootPathId = defaultRootPath ? defaultRootPath.id : null;
-    }
-    
-    if (!targetRootPathId) {
-      return res.status(400).json({ error: "ROOT_PATHが設定されていません。" });
-    }
-    
-    // ROOT_PATH IDから実際のパスを取得
-    const ROOT_PATH = getRootPathById(targetRootPathId);
-    if (!ROOT_PATH) {
-      return res.status(400).json({ error: `ROOT_PATH ID '${targetRootPathId}' が見つかりません。` });
-    }
-    
-    console.log(`[DownloadService] ROOT_PATH: ${ROOT_PATH}, rootPathId: ${targetRootPathId}, relPath: ${relPath}`);
-    
-    const absPathResult = createAbsPath(ROOT_PATH, relPath);
-    if (!absPathResult.ok) {
-      return res.status(403).json({ error: absPathResult.error.message });
-    }
-    const resolvedAbsPath = absPathResult.value;
-    
-    // ファイルの存在チェック
-    if (!fsSync.existsSync(resolvedAbsPath)) return res.status(404).json({ error: "ファイルが存在しません" });
-    // Content-Dispositionヘッダーを明示的に付与し、ファイル名を安全にエンコード
-    const fileName = encodeURIComponent(path.basename(relPath));
-    res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${fileName}`);
-    res.setHeader("Content-Type", "application/octet-stream");
-    // ファイルストリームをpipe
-    const stream = fsSync.createReadStream(resolvedAbsPath);
-    stream.pipe(res);
-    stream.on('error', (error) => {
-      console.error("ファイル読み込みエラー:", error);
-      res.status(500).end("ファイル読み込みエラー");
-    });
-  } catch (error) {
-    console.error("ファイルダウンロード中にエラー:", error);
-    return res.status(500).json({ error: "ファイルダウンロード中にエラーが発生しました。" });
+export function downloadFolderZip(req, res) {
+  return _download(req, res, true);
+}
 
+async function _download(req, res, zip) {
+  const relPath = req.query.path;
+  if (typeof relPath !== 'string' || !relPath) {
+    return res.status(400).json({ error: "path必須" });
+  }
+
+  const notFound = zip ? "フォルダが存在しません" : "ファイルが存在しません";
+  try {
+    const root = getRootPathById(req.authorizedRootPathId);
+    if (!root) return res.status(400).json({ error: "有効な保存領域 ID を指定してください。" });
+
+    const target = await resolveStorageTarget(path.resolve(root), relPath);
+    const stat = await fs.stat(target);
+    if (zip ? !stat.isDirectory() : !stat.isFile()) {
+      return res.status(404).json({ error: notFound });
+    }
+
+    const fileName = encodeURIComponent(path.basename(relPath) || req.authorizedRootPathId);
+    if (zip) {
+      res.setHeader("Content-Type", "application/zip");
+      res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${fileName}.zip`);
+      await _streamZip(target, res);
+    } else {
+      res.setHeader("Content-Type", "application/octet-stream");
+      res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${fileName}`);
+      await pipeline(createReadStream(target), res);
+    }
+  } catch (error) {
+    return _respondDownloadError(res, error, notFound);
   }
 }
 
-export async function downloadFolderZip(req, res) {
-  try {
-    const relPath = req.query.path;
-    const rootPathId = req.query.rootPathId || req.session?.selectedRootPathId;
-    
-    if (!relPath) return res.status(400).json({ error: "path必須" });
-    
-    // ROOT_PATH IDが指定されていない場合はデフォルトを使用
-    let targetRootPathId = rootPathId;
-    if (!targetRootPathId) {
-      const defaultRootPath = getDefaultRootPath();
-      targetRootPathId = defaultRootPath ? defaultRootPath.id : null;
-    }
-    
-    if (!targetRootPathId) {
-      return res.status(400).json({ error: "ROOT_PATHが設定されていません。" });
-    }
-    
-    // ROOT_PATH IDから実際のパスを取得
-    const ROOT_PATH = getRootPathById(targetRootPathId);
-    if (!ROOT_PATH) {
-      return res.status(400).json({ error: `ROOT_PATH ID '${targetRootPathId}' が見つかりません。` });
-    }
-    
-    console.log(`[DownloadService] Folder ZIP: ROOT_PATH=${ROOT_PATH}, rootPathId=${targetRootPathId}, relPath=${relPath}`);
-    
-    const absPathResult = createAbsPath(ROOT_PATH, relPath);
-    if (!absPathResult.ok) {
-      return res.status(403).json({ error: absPathResult.error.message });
-    }
-    const resolvedAbsPath = absPathResult.value;
-    
-    if (!fsSync.existsSync(resolvedAbsPath)) return res.status(404).json({ error: "フォルダが存在しません" });
-    res.setHeader("Content-Type", "application/zip");
-    const fileName = encodeURIComponent(path.basename(relPath));
-    res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${fileName}.zip`);
-    console.log(`フォルダのZIPダウンロード: ${resolvedAbsPath} filename="${path.basename(relPath)}.zip"`);
-    const archive = archiver("zip", { zlib: { level: 9 } });
-    archive.directory(resolvedAbsPath, false);
-    archive.finalize();
-    archive.pipe(res);
+function _respondDownloadError(res, error, notFound) {
+  if (res.headersSent || res.destroyed) {
+    if (error.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error("ダウンロード中にエラー:", error);
+    return;
+  }
+  if (error instanceof StoragePathError) return res.status(403).json({ error: error.message });
+  if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
+    return res.status(404).json({ error: notFound });
+  }
+  console.error("ダウンロード中にエラー:", error);
+  return res.status(500).json({ error: "ダウンロード中にエラーが発生しました。" });
+}
 
-  } catch (error) {
-    console.error("フォルダのZIPダウンロード中にエラー:", error);
-    res.status(500).json({ error: "フォルダのZIPダウンロード中にエラーが発生しました。" });
+async function _streamZip(target, res) {
+  const archive = archiver("zip", { zlib: { level: 9 } });
+  archive.directory(target, false, entry => entry.stats.isSymbolicLink() ? false : entry);
+  try {
+    await Promise.all([pipeline(archive, res), archive.finalize()]);
+  } finally {
+    archive.abort();
   }
 }

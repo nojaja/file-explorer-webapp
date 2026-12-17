@@ -1,36 +1,26 @@
 import { jest } from '@jest/globals';
 // 削除サービスのユニットテスト
 import * as deleteService from '../../src/backend/services/deleteService.js';
-import * as authz from '../../src/backend/services/authorizationService.js';
+import { getRootPathById } from '../../src/backend/services/authorizationService.js';
 import fs from 'fs/promises';
+import os from 'os';
 import path from 'path';
 
+jest.mock('../../src/backend/services/authorizationService.js');
+
 describe('deleteService', () => {
-  let testRootId;
   let testDir;
   let req, res;
 
   beforeAll(async () => {
-    testDir = path.resolve('./test/testdata_del');
-    await fs.mkdir(testDir, { recursive: true });
-    await fs.writeFile(path.join(testDir, 'del.txt'), 'del');
-    // 認可設定パスをテスト用にセット
-    global.config = global.config || {};
-    global.config.authorizationConfigPath = path.resolve('./test/test-authorization-config.json');
-    // ダミー認可設定ファイル作成
-    const dummyConfig = {
-      rootPaths: [{ id: 'testroot', path: testDir, isDefault: true, permissions: { 'user@example.com': 'full' } }],
-      authorization: { rules: [], defaultPermission: 'full', permissions: { full: { canView: true, canDownload: true, canUpload: true, canDelete: true } } }
-    };
-    await fs.writeFile(global.config.authorizationConfigPath, JSON.stringify(dummyConfig), 'utf8');
-    authz.initializeAuthorization();
-    testRootId = 'testroot';
+    testDir = await fs.mkdtemp(path.join(os.tmpdir(), 'storage-delete-'));
+    getRootPathById.mockImplementation(id => id === 'testroot' ? testDir : null);
   });
   afterAll(async () => {
     await fs.rm(testDir, { recursive: true, force: true });
   });
   beforeEach(() => {
-    req = { query: { rootPathId: testRootId, path: 'del.txt' }, user: { email: 'user@example.com' } };
+    req = { query: { rootPathId: 'testroot', path: 'del.txt' }, authorizedRootPathId: 'testroot' };
     res = {
       status: jest.fn().mockReturnThis(),
       json: jest.fn(),
@@ -71,5 +61,33 @@ describe('deleteService', () => {
     req.query.path = '../outside.txt';
     await deleteService.deleteFile(req, res);
     expect(res.status).toHaveBeenCalledWith(403);
+  });
+
+  it('認可済み ID がなければ対象ファイルを保持する', async () => {
+    const file = path.join(testDir, 'protected.txt');
+    await fs.writeFile(file, 'keep');
+    req.query.path = 'protected.txt';
+    delete req.authorizedRootPathId;
+
+    await deleteService.deleteFile(req, res);
+
+    expect(res.status).toHaveBeenCalledWith(400);
+    await expect(fs.readFile(file, 'utf8')).resolves.toBe('keep');
+  });
+
+  it('フォルダ削除時はリンク項目を削除し、リンク先を保持する', async () => {
+    const folder = path.join(testDir, 'with-link');
+    const linked = path.join(testDir, 'linked-dir');
+    await fs.mkdir(folder);
+    await fs.mkdir(linked);
+    await fs.writeFile(path.join(linked, 'retained.txt'), 'keep');
+    await fs.symlink(linked, path.join(folder, 'link'), 'junction');
+    req.query.path = 'with-link';
+
+    await deleteService.deleteFile(req, res);
+
+    expect(res.json).toHaveBeenCalledWith({ success: true });
+    await expect(fs.lstat(folder)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(fs.readFile(path.join(linked, 'retained.txt'), 'utf8')).resolves.toBe('keep');
   });
 });

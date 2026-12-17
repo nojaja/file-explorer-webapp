@@ -1,14 +1,11 @@
 import express from "express";
 import { createRootPathAuthorizationMiddleware } from "../middlewares/authMiddleware.js";
-import { getDefaultRootPath } from "../services/authorizationService.js";
 import { getList } from "../services/listService.js";
 
 const router = express.Router();
 
 // GET /api/list?path=xxx&rootPathId=xxx
-const authorizeList = createRootPathAuthorizationMiddleware('view', req =>
-  req.query.rootPathId ?? req.session?.selectedRootPathId ?? getDefaultRootPath()?.id
-);
+const authorizeList = createRootPathAuthorizationMiddleware('view');
 router.get("/", authorizeList, async (req, res) => {
   try {
     const path = req.query.path ?? "/";
