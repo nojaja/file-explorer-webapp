@@ -143,3 +143,4 @@ dist
 /test-results
 /build
 /conf/authorization-provider-config.json
+data/*
