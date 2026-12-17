@@ -1,4 +1,5 @@
 import "./util/suppressSensitiveDebug.js";
+import { randomBytes } from "node:crypto";
 import path from "path";
 import fs from "fs";
 import dotenv from "dotenv";
@@ -125,7 +126,7 @@ app.use(cors({
 // セッション
 app.set("trust proxy", 1);
 app.use(session({
-  secret: "file-explorer-secret-key-very-secure-and-long",
+  secret: randomBytes(32).toString("hex"),
   resave: false,
   saveUninitialized: true,  // OAuth stateパラメータのためtrueに変更
   cookie: {
