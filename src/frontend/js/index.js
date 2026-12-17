@@ -111,25 +111,25 @@ class App {
     }
     
     if (fileTable) {
-      fileTable.addEventListener('dragover', (evt) => {
+      fileTable.ondragover = (evt) => {
         evt.preventDefault();
         fileTable.classList.add('dragover-upload');
-      });
+      };
       
-      fileTable.addEventListener('dragleave', (evt) => {
+      fileTable.ondragleave = (evt) => {
         evt.preventDefault();
         if (!fileTable.contains(evt.relatedTarget)) {
           fileTable.classList.remove('dragover-upload');
         }
-      });
+      };
       
-      fileTable.addEventListener('drop', (evt) => {
+      fileTable.ondrop = (evt) => {
         evt.preventDefault();
         fileTable.classList.remove('dragover-upload');
         if (evt.dataTransfer.files && evt.dataTransfer.files.length > 0) {
           this.fileManager.handleUpload(evt.dataTransfer.files);
         }
-      });
+      };
     }
   }
 }

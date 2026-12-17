@@ -30,15 +30,14 @@ class Router {
    * ページ遷移（pageGen相当）
    * @param {string} pagename 
    * @param {string|null} id 
-   * @param {Object} options 
    */
-  async pageGen(pagename, id = null, options = {}) {
+  async pageGen(pagename, id = null) {
     try {
       // 2. テンプレートファイルの取得
       const templateName = this.getTemplateName(pagename);
       
       // 3. データ取得（Model層の実行）
-      const context = await this.fetchPageData(pagename, id, options);
+      const context = await this.fetchPageData(pagename);
       console.log(`[Router.pageGen] templateName: ${templateName}, context:  `, context);
       // 4. テンプレートレンダリング・画面の描画
       const html = await renderTemplate(templateName, context);
@@ -114,7 +113,7 @@ class Router {
     }
 
     if (renderShell) {
-      await this.pageGen('main', path, { skipHistory: true });
+      await this.pageGen('main', path);
     }
 
     await this.fileManager.fetchFiles(path);
@@ -138,15 +137,13 @@ class Router {
   /**
    * ページデータの取得
    * @param {string} pagename 
-   * @param {string|null} id 
-   * @param {Object} options 
    * @returns {Promise<Object>}
    */
-  async fetchPageData(pagename, id) {
+  async fetchPageData(pagename) {
     switch (pagename) {
       case 'main':
       case 'file':
-        return await this.fetchMainPageData(id);
+        return await this.fetchMainPageData();
       default:
         return {};
     }
@@ -154,28 +151,14 @@ class Router {
 
   /**
    * メインページのデータ取得
-   * @param {string|null} path 
    * @returns {Promise<Object>}
    */
-  async fetchMainPageData(path = '') {
-    try {
-      // サイドバーデータを取得
-      const sidebarData = await this.fetchSidebarData();
-      
-      // rootPathIdはUI状態から取得
-      const rootPathId = this.fileManager.uiState?.selectedRootPath?.id || '';
-      const apiUrl = './api/list?rootPathId=' + encodeURIComponent(rootPathId) + (path ? '&path=' + encodeURIComponent(path) : '');
-      return {
-        sidebar: await renderTemplate('sidebar', sidebarData),
-        path: path || '',
-        currentPath: path || '',
-        rootPathId,
-        apiUrl
-      };
-    } catch (error) {
-      console.error('[Router] fetchMainPageData エラー:', error);
-      throw error;
-    }
+  async fetchMainPageData() {
+    const sidebarData = await this.fetchSidebarData();
+    return {
+      sidebar: await renderTemplate('sidebar', sidebarData),
+      fileCard: await renderTemplate('file-card')
+    };
   }
 
   /**

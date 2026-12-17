@@ -6,7 +6,6 @@
     <button id="upload-btn" class="upload-btn"><span class="material-icons">upload</span>アップロード</button>
   </div>
   <div id="error" class="error" style="display:none;"></div>
-  {{#fetch apiUrl}}
     <table id="file-table" style="display:none;">
         <thead>
         <tr>
@@ -17,47 +16,13 @@
             <th>操作</th>
         </tr>
         </thead>
-        <tbody id="file-list">
-
-            {{#each files}}
-            <tr>
-            <td>
-                {{#ifEquals type 'dir'}}
-                <span class="material-icons" style="vertical-align:middle;color:#ffa000;">folder</span>
-                <span style='cursor:pointer;color:#1976d2;text-decoration:underline;' onclick='changeDir("{{path}}")'>{{name}}</span>
-                {{else}}
-                <span class="material-icons" style="vertical-align:middle;color:#1976d2;">insert_drive_file</span>
-                {{name}}
-                {{/ifEquals}}
-            </td>
-            <td>{{#ifEquals type 'dir'}}フォルダ{{else}}ファイル{{/ifEquals}}</td>
-            <td>{{size}}</td>
-            <td>{{mtime}}</td>
-            <td class="actions">
-                {{#ifEquals type 'dir'}}
-                <a class="icon-btn" title="zipダウンロード" href="{{fn '"./api/download/folder?rootPathId=" + encodeURIComponent(options.data.root.rootPathId) + (path ? "&path=" + encodeURIComponent(path) : "")'}}" download target="_blank" rel="noopener">
-                    <span class="material-icons">archive</span>
-                </a>
-                {{else}}
-                <a class="download-link icon-btn" title="ダウンロード" href="{{fn '"./api/download/file?rootPathId=" + encodeURIComponent(options.data.root.rootPathId) + (path ? "&path=" + encodeURIComponent(path) : "")'}}" download target="_blank" rel="noopener">
-                    <span class="material-icons">download</span>
-                </a>
-                {{/ifEquals}}
-                {{#if @root.canDelete}}
-                <button class="icon-btn" title="削除" onclick="deleteFile('{{path}}')"><span class="material-icons">delete</span></button>
-                {{/if}}
-                <button class="icon-btn" title="名前変更（ファイル/フォルダ）" onclick="startRenameFile('{{path}}', '{{name}}')">
-                <span class="material-icons">edit</span>
-                </button>
-            </td>
-            </tr>
-            {{/each}}
-
-        </tbody>
+        <tbody id="file-list"></tbody>
     </table>
-  {{else}}
-    <div class="api-test-error">API取得に失敗しました</div>
-  {{/fetch}}
+  <nav id="file-pagination" aria-label="ファイル一覧のページ切り替え" hidden>
+    <button id="file-page-prev" type="button">前へ</button>
+    <span id="file-page-status" aria-live="polite"></span>
+    <button id="file-page-next" type="button">次へ</button>
+  </nav>
 
   <input type="file" id="file-input" multiple style="display:none;" />
   <span id="upload-hint">ここにファイルをドラッグ＆ドロップ、またはボタンで選択</span>

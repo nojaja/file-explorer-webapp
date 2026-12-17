@@ -1,4 +1,4 @@
 {{{sidebar}}}
 <main id="main-content" style="display: none;">
-  {{>file-card}}
+  {{{fileCard}}}
 </main>

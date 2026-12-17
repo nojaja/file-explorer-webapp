@@ -294,6 +294,29 @@ tr:hover {
   margin-bottom: 1.5rem;
   align-items: center;
 }
+
+#file-pagination:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin: 12px 0;
+}
+
+#file-pagination button {
+  padding: 4px 12px;
+}
+
+.file-folder-link {
+  border: 0;
+  padding: 0;
+  background: none;
+  color: #1976d2;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+}
 .file-toolbar .icon-btn, .file-toolbar .refresh-btn, .file-toolbar .upload-btn {
   font-size: 1.1em;
   padding: 0.7em 1.5em;

@@ -1,4 +1,6 @@
-import { renderTemplate, handlebarsFactory } from './view.js';
+import { renderTemplate } from './view.js';
+
+const FILE_PAGE_SIZE = 100;
 
 // --- Functional Domain Modeling 型定義 ---
 /** @typedef {string & { readonly brand: 'RootPathId' }} RootPathId */
@@ -61,6 +63,9 @@ export class FileManager {
     };
     
     this.rootPaths = []; // 利用可能なROOT_PATH一覧
+    this.fileList = null;
+    this.listRequest = null;
+    this.renameTarget = null;
     
     window.rootPaths = this.rootPaths;
     window.fileManager = this;
@@ -196,18 +201,25 @@ export class FileManager {
    * @param {string} path 
    */
   async fetchFiles(path = '') {
+    this.listRequest?.abort();
+    const request = new AbortController();
+    this.listRequest = request;
+    const rootPathId = this.uiState.selectedRootPath?.id;
     try {
       const url = this._buildListUrl(path);
       console.log('[FileManager] fetchFiles リクエスト:', url);
 
-      const res = await fetch(url, { credentials: 'include' });
+      const res = await fetch(url, { credentials: 'include', signal: request.signal });
       if (!res.ok) throw new Error('ファイル一覧取得に失敗しました');
       const data = await res.json();
 
-      await this._applyListResponse(data, path);
-      this._showFileTable();
+      await this._applyListResponse(data, path, rootPathId, request.signal);
     } catch (e) {
-      this._handleFetchFilesError(e);
+      if (!request.signal.aborted && this.uiState.selectedRootPath?.id === rootPathId) {
+        this._handleFetchFilesError(e);
+      }
+    } finally {
+      if (this.listRequest === request) this.listRequest = null;
     }
   }
 
@@ -232,29 +244,35 @@ export class FileManager {
    * @param {any} data
    * @param {string} path
    */
-  async _applyListResponse(data, path = '') {
-    // path の適用
+  async _applyListResponse(data, path, selectedRootPathId, signal) {
+    const isCurrent = () => !signal.aborted && this.uiState.selectedRootPath?.id === selectedRootPathId;
+    if (!isCurrent()) return;
+
+    const rootPathId = data.rootPathId ?? selectedRootPathId;
+    const permissions = rootPathId ? await this.fetchUserPermissionsForRootPath(rootPathId) : null;
+    const previous = this.fileList;
+    const page = previous?.rootPathId === rootPathId && previous?.path === path ? previous.page : 1;
+    const list = { files: data.files, path, rootPathId, canDelete: permissions?.canDelete ?? true };
+    if (!await this._renderFilePage(list, page, isCurrent)) return;
+
     this.uiState.currentPath = path;
+    this.uiState.userPermissions = permissions;
     this._syncLocationHash();
-
-    // 権限を取得してアップロード領域を更新
-    if (this.uiState.selectedRootPath && this.uiState.selectedRootPath.id) {
-      this.uiState.userPermissions = await this.fetchUserPermissionsForRootPath(this.uiState.selectedRootPath.id);
-      this.updateUploadAreaVisibility();
-    }
-
-    // レンダリング処理
-    await this.renderFiles();
-    await this.renderBreadcrumb(path ? path.split('/') : []);
+    this.updateUploadAreaVisibility();
     this.renderParentButton();
+    this._showFileTable();
+    window.app?.setupEventListeners?.();
+    await this.renderBreadcrumb(path ? path.split('/') : [], isCurrent);
   }
 
   /**
    * ファイルテーブル表示をオンにする
    */
   _showFileTable() {
+    const main = document.getElementById('main-content');
     const fileTable = document.getElementById('file-table');
     const errorDiv = document.getElementById('error');
+    if (main) main.style.display = '';
     if (fileTable) fileTable.style.display = '';
     if (errorDiv) errorDiv.style.display = 'none';
   }
@@ -295,156 +313,147 @@ export class FileManager {
    */
   _handleFetchFilesError(e) {
     console.error('[FileManager] fetchFiles エラー:', e);
-    const errorDiv = document.getElementById('error');
-    const fileTable = document.getElementById('file-table');
-    if (errorDiv) {
-      errorDiv.textContent = e.message;
-      errorDiv.style.display = '';
-    }
-    if (fileTable) fileTable.style.display = 'none';
+    this._showError(e.message);
   }
 
-  /**
-   * ファイル一覧をレンダリング
-   * @param {Array} files 
-   */
-  async renderFiles(files) {
-    // file-card全体を再レンダリング（fetch block helperも含めて）
-    let appElement = document.getElementById('main-content');
-    // テストコードは 'file-list' を使うため、main-content が存在しない場合はそちらにフォールバックする
-    if (!appElement) {
-      appElement = document.getElementById('file-list');
-    }
-    if (!appElement) return;
+  async _renderFilePage(list, requestedPage, isCurrent) {
+    const rowContainer = document.getElementById('file-list');
+    if (!rowContainer) return false;
 
-    // test helper: files 配列が渡された場合は直接 file-row partial を使ってレンダリングする
-    if (Array.isArray(files)) {
-      await this._renderFilesForTest(appElement, files);
-    } else {
-      // contextにrootPathId, path, apiUrlを渡す
-      const rootPathId = this.uiState.selectedRootPath?.id || '';
-      const path = this.uiState.currentPath || '';
-      const apiUrl = './api/list?rootPathId=' + encodeURIComponent(rootPathId) + (path ? '&path=' + encodeURIComponent(path) : '');
-      // 削除ボタンの表示制御
-      const canDelete = this.uiState.userPermissions?.canDelete ?? true;
-  await this._renderFilesNormal(appElement, { rootPathId, path, apiUrl, canDelete });
-    }
+    const total = list.files.length;
+    const pageCount = Math.max(1, Math.ceil(total / FILE_PAGE_SIZE));
+    const page = Math.min(requestedPage, pageCount);
+    const start = (page - 1) * FILE_PAGE_SIZE;
+    const rootPathId = encodeURIComponent(list.rootPathId);
+    const files = list.files.slice(start, start + FILE_PAGE_SIZE).map(file => {
+      const isDir = file.type === 'dir';
+      const endpoint = isDir ? 'folder' : 'file';
+      return {
+        ...file,
+        isDir,
+        downloadUrl: './api/download/' + endpoint + '?rootPathId=' + rootPathId + '&path=' + encodeURIComponent(file.path)
+      };
+    });
+    const html = await renderTemplate('file-row', { files, canDelete: list.canDelete });
+    if (!isCurrent() || !rowContainer.isConnected) return false;
 
-    this.updateFileToolbar();
-
-    // ファイルアップロード関連イベントの再バインド（Appインスタンス経由）
-    if (window.app && typeof window.app.setupEventListeners === 'function') {
-      window.app.setupEventListeners();
-    }
-
-
-    // リネーム編集モードの初期化
-    window.startRenameFile = (path, name) => {
-      const row = Array.from(document.querySelectorAll('tr')).find(tr => {
-        const txt = tr.textContent || tr.innerText || '';
-        return txt.includes(name);
-      });
-      if (!row) return;
-      const nameCell = row.querySelector('td');
-      if (!nameCell) return;
-      const oldNameHtml = nameCell.innerHTML;
-      // 編集input生成
-      nameCell.innerHTML = `<input type="text" value="${name}" class="rename-input" style="width:70%">`
-        + `<button class='icon-btn' title='確定' onclick='confirmRenameFile("${path}")'><span class='material-icons'>check</span></button>`
-        + `<button class='icon-btn' title='キャンセル' onclick='cancelRenameFile()'><span class='material-icons'>close</span></button>`;
-      // フォーカス
-      setTimeout(() => {
-        const input = nameCell.querySelector('input');
-        if (input) input.focus();
-        input.onkeydown = (e) => {
-          if (e.key === 'Enter') window.confirmRenameFile(path);
-          if (e.key === 'Escape') window.cancelRenameFile();
-        };
-      }, 10);
-      window._renameTarget = { path, row, nameCell, oldName: name, oldNameHtml};
-    };
-
-    window.cancelRenameFile = () => {
-      if (!window._renameTarget) return;
-      const { nameCell, oldNameHtml} = window._renameTarget;
-      nameCell.innerHTML = oldNameHtml;
-      window._renameTarget = null;
-    };
-
-    window.confirmRenameFile = async (path) => {
-      if (!window._renameTarget) return;
-      const { nameCell, oldName } = window._renameTarget;
-      const input = nameCell.querySelector('input');
-      if (!input) return;
-      const newName = input.value.trim();
-      // バリデーション
-      if (!newName) return alert('ファイル名は空にできません');
-      if (/[/\\:*?"<>|]/.test(newName)) return alert('ファイル名に不正な文字が含まれています');
-      // 重複チェック
-      const names = Array.from(document.querySelectorAll('tr td:first-child')).map(td => td.innerText.trim());
-      if (names.includes(newName) && newName !== oldName) return alert('同名のファイルが既に存在します');
-      // API呼び出し
-      try {
-        const rootPathId = window.fileManager.uiState.selectedRootPath?.id;
-        const res = await fetch('./api/rename', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ path, newName, rootPathId }),
-          credentials: 'include'
-        });
-        if (!res.ok) throw new Error('リネームに失敗しました');
-        window._renameTarget = null;
-        // UI更新
-        await window.fileManager.fetchFiles(window.fileManager.uiState.currentPath);
-      } catch (e) {
-        alert(e.message);
-        nameCell.innerHTML = oldName;
-        window._renameTarget = null;
-      }
-    };
+    this.renameTarget = null;
+    this.fileList = { ...list, page };
+    rowContainer.innerHTML = html;
+    rowContainer.onclick = event => this._onFileRowClick(event);
+    this._updatePagination(page, pageCount, total);
+    return true;
   }
 
-  async _renderFilesForTest(appElement, files) {
+  _updatePagination(page, pageCount, total) {
+    const pagination = document.getElementById('file-pagination');
+    const previous = document.getElementById('file-page-prev');
+    const next = document.getElementById('file-page-next');
+    pagination.hidden = pageCount === 1;
+    const first = (page - 1) * FILE_PAGE_SIZE + 1;
+    const last = Math.min(page * FILE_PAGE_SIZE, total);
+    document.getElementById('file-page-status').textContent = total ? `${first}–${last} / ${total}件` : '';
+    previous.disabled = page === 1;
+    next.disabled = page === pageCount;
+    previous.onclick = () => this._changeFilePage(page - 1);
+    next.onclick = () => this._changeFilePage(page + 1);
+  }
+
+  async _changeFilePage(page) {
+    const currentList = this.fileList;
+    const isCurrent = () => currentList === this.fileList;
     try {
-      let rowTplSrc = null;
-      if (handlebarsFactory && handlebarsFactory.partialCache && handlebarsFactory.partialCache.has('file-row')) {
-        rowTplSrc = handlebarsFactory.partialCache.get('file-row');
-      }
-      if (rowTplSrc) {
-        const rowTpl = handlebarsFactory.handlebars.compile(rowTplSrc);
-        try {
-          const parts = await Promise.all(files.map(f => Promise.resolve(rowTpl(f))));
-          appElement.innerHTML = parts.join('');
-          return;
-        } catch (e) {
-          console.error('[FileManager] rowTpl 評価エラー:', e);
-        }
-      }
-      // フォールバック
-      const html = files.map(f => `<tr><td>${f.name}</td><td><button title="リネーム" onclick="startRenameFile('${f.path}','${f.name}')">リネーム</button></td></tr>`).join('');
-      appElement.innerHTML = html;
-    } catch (e) {
-      console.error('[FileManager] テスト用直接レンダリングエラー:', e);
-      appElement.innerHTML = `<div class="error">ファイル一覧の表示でエラーが発生しました</div>`;
-    }
-  }
-
-  async _renderFilesNormal(appElement, opts) {
-    const { rootPathId, path, apiUrl, canDelete } = opts;
-    try {
-      const html = await renderTemplate('file-card', { rootPathId, path, apiUrl, canDelete });
-      appElement.innerHTML = html;
+      await this._renderFilePage(currentList, page, isCurrent);
     } catch (error) {
-      console.error('file-cardテンプレートレンダリングエラー:', error);
-      appElement.innerHTML = `<div class="error">ファイル一覧の表示でエラーが発生しました</div>`;
+      if (isCurrent()) this._handleFetchFilesError(error);
     }
   }
+
+  _onFileRowClick(event) {
+    const button = event.target.closest('button[data-action]');
+    if (!button) return;
+    const row = button.closest('tr');
+    const { files, page, path, rootPathId } = this.fileList;
+    const selectedRoot = this.uiState.selectedRootPath;
+    if (selectedRoot && selectedRoot.id !== rootPathId) return;
+    const file = files[(page - 1) * FILE_PAGE_SIZE + Number(row.dataset.fileIndex)];
+    switch (button.dataset.action) {
+      case 'open':
+        this.changeDir(path ? path + '/' + file.name : file.name);
+        break;
+      case 'delete':
+        this.deleteFile(file.path);
+        break;
+      case 'rename':
+        this._startRename(file, row.cells[0]);
+        break;
+    }
+  }
+
+  _startRename(file, cell) {
+    this._cancelRename();
+    const nodes = Array.from(cell.childNodes);
+    cell.innerHTML = '<input type="text" class="rename-input" aria-label="新しい名前" style="width:70%">'
+      + '<button type="button" class="icon-btn" title="確定"><span class="material-icons">check</span></button>'
+      + '<button type="button" class="icon-btn" title="キャンセル"><span class="material-icons">close</span></button>';
+    const input = cell.querySelector('input');
+    const [confirmButton, cancelButton] = cell.querySelectorAll('button');
+    input.value = file.name;
+    this.renameTarget = { file, cell, nodes, input };
+    confirmButton.onclick = () => this._confirmRename();
+    cancelButton.onclick = () => this._cancelRename();
+    input.onkeydown = event => {
+      if (event.key === 'Enter') this._confirmRename();
+      if (event.key === 'Escape') this._cancelRename();
+    };
+    input.focus();
+  }
+
+  _cancelRename() {
+    if (!this.renameTarget) return;
+    const { cell, nodes } = this.renameTarget;
+    cell.replaceChildren(...nodes);
+    this.renameTarget = null;
+  }
+
+  async _confirmRename() {
+    const target = this.renameTarget;
+    const list = this.fileList;
+    if (!target || target.pending) return;
+    const { file, input } = target;
+    const newName = input.value.trim();
+    if (!newName) return alert('ファイル名は空にできません');
+    if (/[/\\:*?"<>|]/.test(newName)) return alert('ファイル名に不正な文字が含まれています');
+    if (list.files.some(entry => entry !== file && entry.name === newName)) {
+      return alert('同名のファイルが既に存在します');
+    }
+    target.pending = true;
+    try {
+      const res = await fetch('./api/rename', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: file.path, newName, rootPathId: list.rootPathId }),
+        credentials: 'include'
+      });
+      if (!res.ok) throw new Error('リネームに失敗しました');
+      if (this._isDisplayedList(list)) await this.fetchFiles(list.path);
+    } catch (error) {
+      alert(error.message);
+      if (this.renameTarget === target) this._cancelRename();
+    }
+  }
+
+  _isDisplayedList(list) {
+    return this.fileList?.path === list.path && this.fileList?.rootPathId === list.rootPathId
+      && (!this.uiState.selectedRootPath || this.uiState.selectedRootPath.id === list.rootPathId);
+  }
+
 
   /**
    * パンくずリストをレンダリング
    * @param {Array} pathArr 
    */
-  async renderBreadcrumb(pathArr) {
+  async renderBreadcrumb(pathArr, isCurrent = () => true) {
     const bc = document.getElementById('breadcrumb');
     if (!bc) return;
     
@@ -473,11 +482,11 @@ export class FileManager {
     
     try {
       const html = await renderTemplate('breadcrumb', { breadcrumbs });
-      bc.innerHTML = html;
+      if (isCurrent()) bc.innerHTML = html;
     } catch (error) {
       console.error('パンくずリストテンプレートレンダリングエラー:', error);
       const html = await renderTemplate('error', { message: 'パンくずリストの表示でエラーが発生しました' });
-      bc.innerHTML = html;
+      if (isCurrent()) bc.innerHTML = html;
     }
   }
 
@@ -619,22 +628,8 @@ export class FileManager {
     }
     const fileTable = document.getElementById('file-table');
     if (fileTable) fileTable.style.display = 'none';
-  }
-
-  /**
-   * ファイルツールバーのボタン制御
-   */
-  updateFileToolbar() {
-    const parentBtn = document.getElementById('parent-btn');
-    if (!parentBtn) return;
-    
-    if (!this.uiState.currentPath || this.uiState.currentPath === '' || this.uiState.currentPath === undefined) {
-      parentBtn.disabled = true;
-      parentBtn.classList.add('disabled');
-    } else {
-      parentBtn.disabled = false;
-      parentBtn.classList.remove('disabled');
-    }
+    const pagination = document.getElementById('file-pagination');
+    if (pagination) pagination.hidden = true;
   }
 
   /**

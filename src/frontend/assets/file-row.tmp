@@ -1,9 +1,9 @@
 {{#each files}}
-<tr>
+<tr data-file-index="{{@index}}">
   <td>
     {{#if isDir}}
       <span class="material-icons" style="vertical-align:middle;color:#ffa000;">folder</span>
-      <span style='cursor:pointer;color:#1976d2;text-decoration:underline;' onclick='changeDir("{{path}}")'>{{name}}</span>
+      <button type="button" class="file-folder-link" data-action="open">{{name}}</button>
     {{else}}
       <span class="material-icons" style="vertical-align:middle;color:#1976d2;">insert_drive_file</span>
       {{name}}
@@ -14,18 +14,18 @@
   <td>{{mtime}}</td>
   <td class="actions">
     {{#if isDir}}
-      <a class="icon-btn" title="zipダウンロード" href="{{downloadFolderUrl}}" download target="_blank" rel="noopener">
+      <a class="icon-btn" title="zipダウンロード" href="{{downloadUrl}}" download target="_blank" rel="noopener">
         <span class="material-icons">archive</span>
       </a>
     {{else}}
-      <a class="download-link icon-btn" title="ダウンロード" href="{{downloadFileUrl}}" download target="_blank" rel="noopener">
+      <a class="download-link icon-btn" title="ダウンロード" href="{{downloadUrl}}" download target="_blank" rel="noopener">
         <span class="material-icons">download</span>
       </a>
     {{/if}}
-    {{#if deleteButton}}
-      {{{deleteButton}}}
+    {{#if ../canDelete}}
+      <button type="button" class="icon-btn" title="削除" data-action="delete"><span class="material-icons">delete</span></button>
     {{/if}}
-    <button class="icon-btn" title="名前変更（ファイル/フォルダ）" onclick="startRenameFile('{{path}}', '{{name}}')">
+    <button type="button" class="icon-btn" title="名前変更（ファイル/フォルダ）" data-action="rename">
       <span class="material-icons">edit</span>
     </button>
   </td>
