@@ -1,6 +1,6 @@
 {
   "name": "file-explorer-webapp",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "description": "Web UIでファイル・フォルダ操作ができるNode.jsアプリ（Docker対応）",
   "main": "src/backend/index.js",
   "type": "module",

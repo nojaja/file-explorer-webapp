@@ -44,6 +44,16 @@ docker-compose up -d --force-recreate --build app
 - GitLab SSH: `2222` から順に探索
 - 明示指定したい場合は `GITLAB_HOST_PORT` / `GITLAB_SSH_HOST_PORT` を環境変数で設定
 
+### Hydra のコールバック設定
+
+Docker Compose で利用する `.env` は `WEB_ROOT_PATH=/console/` に設定します。既存の `conf/authorization-provider-config.json` では、`HYDRA_CALLBACK_URL` を `http://localhost:3000/console/auth/hydra/callback` に設定します。`a.localhost` 用の設定には `http://a.localhost:3000/console/auth/hydra/callback` を指定します。
+
+設定変更を既存の Docker Compose 環境に反映するには、Hydra と初期化サービスも再作成します。
+
+```sh
+docker compose up -d --build --force-recreate hydra hydra-init app
+```
+
 ## テスト
 ```sh
 npm test         # 単体テスト
@@ -74,9 +84,10 @@ http://gitlab.localhost:8929/admin/applications/new
 
 - Name:file-explorer-webapp
 - Redirect URI:
- - http://localhost:3000/test/auth/callback
- - http://a.localhost:3000/test/auth/callback
- - http://b.localhost:3000/test/auth/callback
+ - http://localhost:3000/console/auth/callback
+ - http://a.localhost:3000/console/auth/callback
+ - http://b.localhost:3000/console/auth/callback
+
 - Scopes
  - read_user
  - openid
@@ -84,6 +95,8 @@ http://gitlab.localhost:8929/admin/applications/new
  - email
  
 2. Save application
+
+既存の GitLab アプリケーションでは、登録済みの Redirect URI も上記の URL に更新します。
 
 3. edit authorization-provider-config.json
 - Application ID -> GITLAB_CLIENT_ID
