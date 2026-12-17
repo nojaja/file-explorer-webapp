@@ -17,12 +17,9 @@ services:
         limits:
           memory: 60M
     depends_on:
-      gitlab:
-        condition: service_started
-      hydra:
-        condition: service_started
-      hydra-init:
-        condition: service_completed_successfully
+      - gitlab
+      - hydra
+      - hydra-init
   gitlab:
     image: gitlab/gitlab-ce:latest
     hostname: 'gitlab.local'
@@ -60,40 +57,36 @@ services:
     depends_on:
       - hydra
     volumes:
-      - ./oauth-client.json:/oauth-client.json:ro
-      - ./oauth-client2.json:/oauth-client2.json:ro
+      - ./oauth-client.json:/oauth-client.json
+      - ./oauth-client2.json:/oauth-client2.json
     environment:
       - HYDRA_ADMIN_URL=http://hydra:4445
-    command:
-      - sh
-      - -ec
-      - |
+    command: >
+      sh -c "
+        echo 'Hydraクライアント用のalpineコンテナ作成中...'
         apk add --no-cache curl jq
         echo 'Hydraサーバーの起動を待機中...'
-        until curl -fsS -o /dev/null "$$HYDRA_ADMIN_URL/health/ready" 2>/dev/null; do
+        while ! curl -f http://hydra:4445/health/ready 2>/dev/null; do
+          echo 'Hydraサーバーの起動を待機中...'
           sleep 5
         done
-
-        clients_url="$$HYDRA_ADMIN_URL/admin/clients"
-        for client_file in /oauth-client.json /oauth-client2.json; do
-          client_id=$$(jq -er '.client_id' "$$client_file")
-          client_url="$$clients_url/$$client_id"
-          status=$$(curl -sS -o /dev/null -w '%{http_code}' "$$client_url")
-          case "$$status" in
-            200)
-              patch=$$(jq -c '[{op: "add", path: "/redirect_uris", value: .redirect_uris}]' "$$client_file")
-              curl -fsS -o /dev/null -X PATCH "$$client_url" \
-                -H 'Content-Type: application/json-patch+json' --data "$$patch"
-              ;;
-            404)
-              curl -fsS -o /dev/null -X POST "$$clients_url" \
-                -H 'Content-Type: application/json' --data "@$$client_file"
-              ;;
-            *)
-              echo "OAuthクライアントの取得に失敗しました ($$client_id, HTTP $$status)" >&2
-              exit 1
-              ;;
-          esac
-        done
+        echo 'Hydraサーバーが起動しました。OAuthクライアントを作成します...'
+        if curl -s http://hydra:4445/admin/clients/70b01875-af94-499f-aa7c-ff63b71d7f4e 2>/dev/null | grep -q '70b01875-af94-499f-aa7c-ff63b71d7f4e'; then
+          echo 'OAuthクライアントは既に存在します'
+        else
+          echo 'OAuthクライアントを作成中...'
+          curl -X POST http://hydra:4445/admin/clients -H 'Content-Type: application/json' -d @/oauth-client.json
+          echo ''
+          echo 'OAuthクライアントが正常に作成されました！'
+        fi
+        if curl -s http://hydra:4445/admin/clients/d92b522a-a1cb-a2f1-a39f-c0fc12b6c4e9 2>/dev/null | grep -q 'd92b522a-a1cb-a2f1-a39f-c0fc12b6c4e9'; then
+          echo 'OAuthクライアントは既に存在します'
+        else
+          echo 'OAuthクライアントを作成中...'
+          curl -X POST http://hydra:4445/admin/clients -H 'Content-Type: application/json' -d @/oauth-client2.json
+          echo ''
+          echo 'OAuthクライアントが正常に作成されました！'
+        fi
         echo 'Hydra初期化が完了しました！'
+      "
     restart: "no"

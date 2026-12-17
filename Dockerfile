@@ -17,8 +17,8 @@ RUN webpack --config webpack.backend.config.js
 # フロントエンドをビルドしてバンドル（UMD）
 COPY webpack.frontend.config.js ./
 RUN webpack --config webpack.frontend.config.js
-# 証明書を追加
-RUN apk add --no-cache ca-certificates coreutils
+# 証明書・ツールを追加（定義ファイル取得用にcurlを含む）
+RUN apk add --no-cache ca-certificates coreutils curl
 
 # SEA (Single Executable Application) の生成
 RUN node --experimental-sea-config sea-config.json
