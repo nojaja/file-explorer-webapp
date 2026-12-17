@@ -1,3 +1,4 @@
+/** @jest-environment ./test/jest-environment-dom.js */
 import fs from 'node:fs';
 import { jest } from '@jest/globals';
 import { FileManager } from '../../src/frontend/js/file.js';

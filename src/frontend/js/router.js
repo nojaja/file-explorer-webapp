@@ -1,5 +1,5 @@
-import { renderTemplate} from './view.js';
 import { FileManager } from './file.js';
+import { renderTemplate } from './view.js';
 
 /**
  * SPAルーティング管理
@@ -13,14 +13,15 @@ class Router {
     this.init();
   }
 
+  /** URL の変更を監視し、ブラウザの履歴操作と画面の一覧を同期させる。 */
   init() {
     window.addEventListener('popstate', this.onRoute.bind(this));
   }
 
   /**
    * ルートを登録
-   * @param {string} path 
-   * @param {Function} handler 
+   * @param {string} path
+   * @param {Function} handler
    */
   register(path, handler) {
     this.routes.set(path, handler);
@@ -28,14 +29,14 @@ class Router {
 
   /**
    * ページ遷移（pageGen相当）
-   * @param {string} pagename 
-   * @param {string|null} id 
+   * @param {string} pagename
+   * @param {string|null} id
    */
   async pageGen(pagename, id = null) {
     try {
       // 2. テンプレートファイルの取得
       const templateName = this.getTemplateName(pagename);
-      
+
       // 3. データ取得（Model層の実行）
       const context = await this.fetchPageData(pagename);
       console.log(`[Router.pageGen] templateName: ${templateName}, context:  `, context);
@@ -49,7 +50,6 @@ class Router {
       appElement.innerHTML = html;
 
       this.currentRoute = { page: pagename, id };
-      
     } catch (error) {
       console.error('[Router] pageGen エラー:', error);
       await this.handleError(error);
@@ -67,7 +67,6 @@ class Router {
       }
 
       await this.applyHashRoute(rootPathId, path);
-      
     } catch (error) {
       console.error('[Router] onRoute エラー:', error);
       await this.handleError(error);
@@ -96,12 +95,11 @@ class Router {
    * @param {string} rootPathId
    * @param {string} path
    * @param {{ renderShell?: boolean }} [options]
+   * @returns ハッシュが指定する保存領域に移動できたかどうか
    */
   async applyHashRoute(rootPathId, path = '', options = {}) {
     const renderShell = options.renderShell ?? false;
-    const targetRootPath = this.fileManager.uiState.rootPaths?.find((rootPath) => rootPath.id === rootPathId)
-      || this.fileManager.rootPaths?.find((rootPath) => rootPath.id === rootPathId)
-      || null;
+    const targetRootPath = this._findRootPath(rootPathId);
 
     if (!targetRootPath) {
       console.warn('[Router] hash に一致する ROOT_PATH が見つかりません:', rootPathId);
@@ -121,22 +119,32 @@ class Router {
   }
 
   /**
+   * ハッシュの保存領域 ID を解決し、表示用の一覧が先に利用できる場合はそれを使う。
+   * @param {string} id 保存領域 ID
+   * @returns {object | undefined} 一致した保存領域
+   */
+  _findRootPath(id) {
+    const matchesId = (rootPath) => rootPath.id === id;
+    return this.fileManager.uiState.rootPaths?.find(matchesId) || this.fileManager.rootPaths?.find(matchesId);
+  }
+
+  /**
    * テンプレート名の決定
-   * @param {string} pagename 
+   * @param {string} pagename
    * @returns {string}
    */
   getTemplateName(pagename) {
     const templateMap = {
-      'main': 'main',
-      'file': 'main', // ファイル表示も同じテンプレート
-      'error': 'error'
+      main: 'main',
+      file: 'main', // ファイル表示も同じテンプレート
+      error: 'error',
     };
     return templateMap[pagename] || 'main';
   }
 
   /**
    * ページデータの取得
-   * @param {string} pagename 
+   * @param {string} pagename
    * @returns {Promise<Object>}
    */
   async fetchPageData(pagename) {
@@ -157,7 +165,7 @@ class Router {
     const sidebarData = await this.fetchSidebarData();
     return {
       sidebar: await renderTemplate('sidebar', sidebarData),
-      fileCard: await renderTemplate('file-card')
+      fileCard: await renderTemplate('file-card'),
     };
   }
 
@@ -170,19 +178,19 @@ class Router {
     return {
       authenticated: window.isAuthenticated || false,
       rootPaths: window.rootPaths || [],
-      selectedRootPath: this.fileManager.uiState?.selectedRootPath || null
+      selectedRootPath: this.fileManager.uiState?.selectedRootPath || null,
     };
   }
 
   /**
    * エラーハンドリング
-   * @param {Error} error 
+   * @param {Error} error
    */
   async handleError(error) {
     try {
       const context = {
         sidebar: await renderTemplate('sidebar', {}),
-        error: error.message
+        error: error.message,
       };
       const html = await renderTemplate('main', context);
       // app要素に描画
@@ -191,7 +199,6 @@ class Router {
         throw new Error('app要素が見つかりません');
       }
       appElement.innerHTML = html;
-
     } catch (renderError) {
       console.error('[Router] エラーレンダリング失敗:', renderError);
       // Handlebarsテンプレートでエラー表示

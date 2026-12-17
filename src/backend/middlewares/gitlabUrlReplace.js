@@ -3,14 +3,22 @@
 // レスポンス内のコンテナURL（gitlab:8929）をブラウザアクセス用URL（localhost:8929）に置き換える
 import { getAuthProviderConfig } from '../authProviderConfig.js';
 import { logger } from '../util/logger.js';
+import { getRequestHost } from '../util/oauthRequest.js';
+import { isTextResponse } from './textResponse.js';
 
 // GitLabのURL置換用ミドルウェア
+/**
+ * GitLab の内部 URL をブラウザから到達可能な公開 URL に置き換える。
+ * @param req HTTP リクエスト
+ * @param res HTTP 応答
+ * @param next 後続の Express ハンドラー
+ */
 export function gitlabUrlReplaceMiddleware(req, res, next) {
   const originalSend = res.send;
   const originalRedirect = res.redirect;
 
   // FQDNごとのGitLab URLの情報を取得
-  const fqdn = req?.headers?.host || (typeof window !== 'undefined' ? window.location.host : 'default');
+  const fqdn = getRequestHost(req, 'default');
   const gitlabConfig = getAuthProviderConfig(fqdn, 'gitlab');
   if (!gitlabConfig) {
     next();
@@ -39,8 +47,9 @@ export function gitlabUrlReplaceMiddleware(req, res, next) {
   }
 
   // レスポンスリダイレクトをオーバーライド
-  res.redirect = function (status, url) {
+  res.redirect = function (...args) {
     try {
+      const [status, url] = args;
       // status引数がオプションの場合の処理
       let redirectUrl = url;
       let redirectStatus = status;
@@ -59,7 +68,7 @@ export function gitlabUrlReplaceMiddleware(req, res, next) {
     }
 
     // 元のredirect関数を呼び出す
-    return originalRedirect.apply(this, arguments);
+    return originalRedirect.apply(this, args);
   };
 
   // レスポンスボディを処理するオーバーライド関数
@@ -68,9 +77,7 @@ export function gitlabUrlReplaceMiddleware(req, res, next) {
       // レスポンスがHTMLまたはJSONの場合のみ処理
       const contentType = res.getHeader('content-type');
 
-      if (typeof body === 'string' &&
-        (contentType?.includes('text/html') || contentType?.includes('application/json') || contentType?.includes('text/plain'))) {
-
+      if (typeof body === 'string' && isTextResponse(contentType)) {
         // GitLabのコンテナURLをブラウザアクセス用URLに置換
         if (gitlabContainerUrl && body.includes(gitlabContainerUrl)) {
           // URLを置換

@@ -3,6 +3,10 @@ import dotenv from 'dotenv';
 // .env を読み込む
 dotenv.config();
 
+/**
+ * テスト実行時の設定から、サブパスを含むアプリの基準 URL を取得する。
+ * @returns テスト対象アプリの基準 URL
+ */
 export function getBaseUrl() {
   const port = process.env.PORT || '3000';
   const base = process.env.BASE_URL || `http://localhost:${port}`;

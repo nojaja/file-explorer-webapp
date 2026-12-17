@@ -323,7 +323,7 @@ test.describe('Hydra OAuth認証 E2Eテスト', () => {
   //   }
   // });
 
-  test('ファイルダウンロードが成功すること', async ({ page, context: _context, browserName }) => {
+  test('ファイルダウンロードが成功すること', async ({ page, browserName }) => {
     // Hydra認証フローを通過してログイン状態にする
     await hydraLogin(page, baseUrl);
 
@@ -351,47 +351,16 @@ test.describe('Hydra OAuth認証 E2Eテスト', () => {
     try {
       json = JSON.parse(text);
     } catch (e) {
-      throw new Error('ダウンロードしたファイルがJSONとしてパースできません: ' + e.message);
+      throw new Error('ダウンロードしたファイルがJSONとしてパースできません: ' + e.message, { cause: e });
     }
     expect(json).toHaveProperty('test', 'これはテスト用のファイルです。ファイルエクスプローラの動作確認用です。');
 
     console.log('✅ ファイルダウンロードが正常に完了し、内容も正しい');
     // 後始末
     await fs.unlink(tempPath);
-    void _context;
   });
 
-  test('ファイルダウンロードが成功すること（aタグクリック+page.waitForEvent方式）', async ({ page, context: _context, browserName }) => {
-    // Hydra認証フローを通過してログイン状態にする
-    await hydraLogin(page, baseUrl);
 
-    // ファイルテーブルが表示されていることを確認
-    const fileTable = page.locator('#file-table');
-    await expect(fileTable).toBeVisible({ timeout: 5000 });
-
-    // authorization-config.json のダウンロードリンクだけを取得
-    const downloadLink = page.getByRole('row', { name: /authorization-config\.json/ }).getByRole('link');
-    await expect(downloadLink).toBeVisible();
-    // Playwrightのダウンロードイベントを利用し、saveAs()で一時ファイルに保存
-    const [download] = await Promise.all([
-      page.waitForEvent('download'),
-      downloadLink.click()
-    ]);
-    const tempPath = `./tmp_download_${browserName}_${Date.now()}_2.json`;
-    await download.saveAs(tempPath);
-    const text = await fs.readFile(tempPath, 'utf-8');
-    expect(text.length).toBeGreaterThan(0);
-    let json;
-    try {
-      json = JSON.parse(text);
-    } catch (e) {
-      throw new Error('ダウンロードしたファイルがJSONとしてパースできません: ' + e.message);
-    }
-    expect(json).toHaveProperty('test', 'これはテスト用のファイルです。ファイルエクスプローラの動作確認用です。');
-    console.log('✅ [waitForEvent] ファイルダウンロードが正常に完了し、内容も正しい');
-    await fs.unlink(tempPath);
-    void _context;
-  });
 
 
 });

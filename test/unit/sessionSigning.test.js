@@ -3,6 +3,11 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 
+/**
+ * 別プロセスでバックエンドを起動し、再起動前後のセッション署名を比較する。
+ * @param previousCookie 再起動前に取得した Cookie
+ * @returns 起動したバックエンドが返したセッション Cookie
+ */
 function startBackend(previousCookie = '') {
   const result = spawnSync(process.execPath, ['test/fixtures/sessionSigning.mjs'], {
     encoding: 'utf8',

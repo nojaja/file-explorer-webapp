@@ -16,6 +16,12 @@ const ROOT_PATH = process.env.ROOT_PATH
 
 export { ROOT_PATH };
 
+/**
+ * テストデータの位置を解決し、指定された基準ディレクトリ外への書き込みを防ぐ。
+ * @param base テストデータの基準ディレクトリ
+ * @param target 処理対象のパス
+ * @returns テストデータを配置する絶対パス
+ */
 function safeJoin(base, target) {
 	// 正規化と先頭スラッシュ除去
 	const targetPath = path.normalize(String(target)).replace(/^([/\\])+/, '');

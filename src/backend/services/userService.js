@@ -5,7 +5,7 @@ const users = new Map(); // メモリ内ユーザーストレージ
 const allowedEmails = new Set(); // 許可されたEmailアドレス
 
 // --- Functional Domain Modeling 型定義 ---
-/** @typedef {string & { readonly brand: 'UserId' }} UserId */
+/** @typedef {`${string}_${number}`} UserId */
 /** @typedef {string & { readonly brand: 'Email' }} Email */
 /**
  * ユーザー型
@@ -23,6 +23,11 @@ const allowedEmails = new Set(); // 許可されたEmailアドレス
  */
 
 // --- スマートコンストラクタ: Email検証 ---
+/**
+ * 入力をメールアドレスとして検証して小文字に正規化し、照合方法を統一する。
+ * @param email 利用者のメールアドレス
+ * @returns 検証済みメールアドレス、または形式エラー
+ */
 function createEmail(email) {
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   if (!email || !emailRegex.test(email)) {
@@ -32,11 +37,22 @@ function createEmail(email) {
 }
 
 // --- スマートコンストラクタ: UserId生成 ---
+/**
+ * ユーザー名と作成時刻からメモリ内の照合に使う識別子を生成する。
+ * @param {string} username ユーザー名
+ * @returns {UserId} ユーザー識別子
+ */
 function createUserId(username) {
   return `${username}_${Date.now()}`;
 }
 
 // --- 純粋関数: ユーザー生成 ---
+/**
+ * 検証済みのユーザー情報を組み立て、メモリ内のユーザーストアで使う形式を揃える。
+ * @param username 利用者名
+ * @param email 利用者のメールアドレス
+ * @returns 生成したユーザー情報、または検証エラー
+ */
 function createUser(username, email) {
   const emailResult = createEmail(email);
   if (!username || !emailResult.ok) {
@@ -48,28 +64,36 @@ function createUser(username, email) {
     username,
     email: emailResult.value,
     registeredAt: new Date().toISOString(),
-    lastLoginAt: null
+    lastLoginAt: null,
   };
   return { ok: true, value: user };
 }
 
 // --- 認可判定の純粋関数化 ---
+/**
+ * メールアドレスを許可リストと同じ形式で照合する。
+ * @param email 利用者のメールアドレス
+ * @returns 指定のメールアドレスが許可されているかどうか
+ */
 function isEmailAuthorizedPure(email) {
   return allowedEmails.has(email.toLowerCase());
 }
 
 // --- 許可されたEmailアドレスを設定（初期化）
+/** 環境変数の許可リストを読み込み、プロセス内の認可判定を初期化する。 */
 export function initializeAllowedEmails() {
-    // 環境変数から許可メールアドレスを読み込み
-    const allowedEmailsEnv = process.env.ALLOWED_EMAILS || '';
-    const emailList = allowedEmailsEnv.split(',').map(email => email.trim()).filter(email => email);
-      // デフォルトで管理者メールを追加
-    const defaultEmails = [];
-    
-    [...defaultEmails, ...emailList].forEach(email => {
-        allowedEmails.add(email.toLowerCase());
-    });
-    
+  // 環境変数から許可メールアドレスを読み込み
+  const allowedEmailsEnv = process.env.ALLOWED_EMAILS || '';
+  const emailList = allowedEmailsEnv
+    .split(',')
+    .map((email) => email.trim())
+    .filter((email) => email);
+  // デフォルトで管理者メールを追加
+  const defaultEmails = [];
+
+  [...defaultEmails, ...emailList].forEach((email) => {
+    allowedEmails.add(email.toLowerCase());
+  });
 }
 
 /**
@@ -86,7 +110,7 @@ export function registerUser(username, email) {
   return {
     success: true,
     user,
-    isAuthorized: isEmailAuthorizedPure(user.email)
+    isAuthorized: isEmailAuthorizedPure(user.email),
   };
 }
 
@@ -116,7 +140,7 @@ export function loginUser(username, email) {
   return {
     success: true,
     user: existingUser,
-    isAuthorized: isEmailAuthorizedPure(normalizedEmail)
+    isAuthorized: isEmailAuthorizedPure(normalizedEmail),
   };
 }
 
@@ -126,8 +150,8 @@ export function loginUser(username, email) {
  * @returns {boolean} - 認可されているかどうか
  */
 export function isEmailAuthorized(email) {
-    const normalizedEmail = email.toLowerCase();
-    return allowedEmails.has(normalizedEmail);
+  const normalizedEmail = email.toLowerCase();
+  return allowedEmails.has(normalizedEmail);
 }
 
 /**
@@ -136,7 +160,7 @@ export function isEmailAuthorized(email) {
  * @returns {Object|null} - ユーザー情報
  */
 export function getUser(userId) {
-    return users.get(userId) || null;
+  return users.get(userId) || null;
 }
 
 /**
@@ -145,13 +169,13 @@ export function getUser(userId) {
  * @returns {Object|null} - ユーザー情報
  */
 export function getUserByEmail(email) {
-    const normalizedEmail = email.toLowerCase();
-    for (const user of users.values()) {
-        if (user.email === normalizedEmail) {
-            return user;
-        }
+  const normalizedEmail = email.toLowerCase();
+  for (const user of users.values()) {
+    if (user.email === normalizedEmail) {
+      return user;
     }
-    return null;
+  }
+  return null;
 }
 
 /**
@@ -159,7 +183,7 @@ export function getUserByEmail(email) {
  * @returns {Array} - ユーザー一覧
  */
 export function getAllUsers() {
-    return Array.from(users.values());
+  return Array.from(users.values());
 }
 
 /**
@@ -167,7 +191,7 @@ export function getAllUsers() {
  * @returns {Array} - 許可されたEmailアドレス一覧
  */
 export function getAllowedEmails() {
-    return Array.from(allowedEmails);
+  return Array.from(allowedEmails);
 }
 
 /**
@@ -175,9 +199,9 @@ export function getAllowedEmails() {
  * @param {string} email - 追加するメールアドレス
  */
 export function addAllowedEmail(email) {
-    const normalizedEmail = email.toLowerCase();
-    allowedEmails.add(normalizedEmail);
-    console.log('[UserService] 許可Emailアドレス追加:', normalizedEmail);
+  const normalizedEmail = email.toLowerCase();
+  allowedEmails.add(normalizedEmail);
+  console.log('[UserService] 許可Emailアドレス追加:', normalizedEmail);
 }
 
 /**
@@ -185,9 +209,7 @@ export function addAllowedEmail(email) {
  * @param {string} email - 削除するメールアドレス
  */
 export function removeAllowedEmail(email) {
-    const normalizedEmail = email.toLowerCase();
-    allowedEmails.delete(normalizedEmail);
-    console.log('[UserService] 許可Emailアドレス削除:', normalizedEmail);
+  const normalizedEmail = email.toLowerCase();
+  allowedEmails.delete(normalizedEmail);
+  console.log('[UserService] 許可Emailアドレス削除:', normalizedEmail);
 }
-
-

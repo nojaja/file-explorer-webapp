@@ -1,7 +1,7 @@
-import fs from "fs/promises";
-import path from "path";
-import { getRootPathById, getDefaultRootPath } from "./authorizationService.js";
-import { resolveStorageDirectory, resolveStoragePath } from "./storagePath.js";
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { getDefaultRootPath, getRootPathById } from './authorizationService.js';
+import { resolveStorageDirectory, resolveStoragePath } from './storagePath.js';
 /**
  * ROOT_PATH IDから物理パス（絶対パス）を返す
  * @param {string} rootPathId
@@ -38,37 +38,31 @@ export function getRootPathPhysicalDir(rootPathId) {
  * @property {string} rootPath
  */
 
+/**
+ * 一覧表示に必要な項目を抽出し、ファイルシステムの型を API から隠す。
+ * @param {import('node:fs').Dirent} entry ディレクトリエントリ
+ * @param {import('node:fs').Stats} stat ファイル情報
+ * @param {string} currentRelPath 一覧の相対パス
+ * @returns {FileEntry} 一覧の項目
+ */
 function toFileEntry(entry, stat, currentRelPath) {
   return {
     name: entry.name,
     type: entry.isDirectory() ? 'dir' : 'file',
     size: entry.isFile() ? stat.size : undefined,
     mtime: stat.mtime.toISOString(),
-    path: path.join(currentRelPath, entry.name)
+    path: path.join(currentRelPath, entry.name),
   };
 }
 
-export async function getList(relPath, rootPathId = null) {
-  // ROOT_PATH IDが指定されていない場合はデフォルトを使用
-  if (!rootPathId) {
-    const defaultRootPath = getDefaultRootPath();
-    rootPathId = defaultRootPath ? defaultRootPath.id : null;
-  }
-  
-  if (!rootPathId) {
-    throw new Error("ROOT_PATHが設定されていません");
-  }
-  
-  // ROOT_PATH IDから実際のパスを取得
-  const ROOT_PATH = getRootPathById(rootPathId);
-  if (!ROOT_PATH) {
-    throw new Error(`ROOT_PATH ID '${rootPathId}' が見つかりません`);
-  }
-  
-  const rootDir = path.resolve(ROOT_PATH);
-  const currentRelPath = relPath ?? "";
+/**
+ * 正規化済みのディレクトリを走査し、個別ファイルの取得失敗が一覧全体に波及しないようにする。
+ * @param {string} rootDir 保存領域の絶対パス
+ * @param {string} currentRelPath 一覧を取得する相対パス
+ * @returns {Promise<FileEntry[]>} 一覧の項目
+ */
+async function readFileEntries(rootDir, currentRelPath) {
   const directory = resolveStoragePath(rootDir, currentRelPath);
-
   let entries;
   let resolvedAbsPath;
   try {
@@ -77,7 +71,7 @@ export async function getList(relPath, rootPathId = null) {
   } catch (err) {
     if (!err.code) throw err;
     console.error(`ディレクトリ ${directory} の読み取りに失敗した: ${err.message}`);
-    throw new Error(`ディレクトリ '${currentRelPath}' が見つからないか、アクセスできない。`);
+    throw new Error(`ディレクトリ '${currentRelPath}' が見つからないか、アクセスできない。`, { cause: err });
   }
   const files = [];
   for (const entry of entries) {
@@ -91,16 +85,31 @@ export async function getList(relPath, rootPathId = null) {
     }
     files.push(toFileEntry(entry, stat, currentRelPath));
   }
-  files.sort((a, b) => {
+  return files.sort((a, b) => {
     if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
     return a.name.localeCompare(b.name);
   });
+}
+
+/**
+ * 保存領域と相対パスを解決して、API の一覧応答を組み立てる。
+ * @param {string} relPath 一覧を取得する相対パス
+ * @param {string|null} [rootPathId] 保存領域 ID。省略時は既定の保存領域を使う
+ * @returns {Promise<ListResult>} 項目と保存領域の情報
+ */
+export async function getList(relPath, rootPathId = null) {
+  rootPathId ||= getDefaultRootPath()?.id;
+  if (!rootPathId) throw new Error('ROOT_PATHが設定されていません');
+  const ROOT_PATH = getRootPathById(rootPathId);
+  if (!ROOT_PATH) throw new Error(`ROOT_PATH ID '${rootPathId}' が見つかりません`);
+  const currentRelPath = relPath ?? '';
+  const files = await readFileEntries(path.resolve(ROOT_PATH), currentRelPath);
   /** @type {ListResult} */
   const result = {
     path: currentRelPath,
     files,
     rootPathId: rootPathId,
-    rootPath: ROOT_PATH
+    rootPath: ROOT_PATH,
   };
   return result;
 }

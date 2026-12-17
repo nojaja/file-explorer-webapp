@@ -1,121 +1,71 @@
-// Jestユニットテスト: hydraTokenHelper.js
 import { jest } from '@jest/globals';
 
+const hydraHost = { headers: { host: 'localhost' } };
+const redirect = { redirect_to: 'http://example.com' };
+const user = { email: 'test@example.com' };
+
 jest.unstable_mockModule('../../src/backend/authProviderConfig.js', () => ({
-  getAuthProviderConfig: (fqdn, provider) => {
-    if ((provider || '').toLowerCase() === 'hydra') {
-      return {
-        HYDRA_USERINFO_URL_INTERNAL: 'http://hydra:4444/userinfo',
-        HYDRA_ADMIN_URL_INTERNAL: 'http://hydra:4445',
-        HYDRA_TOKEN_URL_INTERNAL: 'http://hydra:4444/oauth/token'
-      };
-    }
-    return {};
-  }
+  getAuthProviderConfig: () => ({
+    HYDRA_USERINFO_URL_INTERNAL: 'http://hydra:4444/userinfo',
+    HYDRA_ADMIN_URL_INTERNAL: 'http://hydra:4445',
+  }),
 }));
 
-let getHydraUserInfo, acceptLoginChallenge, acceptConsentChallenge, getConsentRequest;
-beforeAll(async () => {
-  const mod = await import('../../src/backend/util/hydraTokenHelper.js');
-  getHydraUserInfo = mod.getHydraUserInfo;
-  acceptLoginChallenge = mod.acceptLoginChallenge;
-  acceptConsentChallenge = mod.acceptConsentChallenge;
-  getConsentRequest = mod.getConsentRequest;
-});
+const {
+  getHydraUserInfo,
+  acceptLoginChallenge,
+  acceptConsentChallenge,
+  rejectConsentChallenge,
+  getConsentRequest,
+} = await import('../../src/backend/util/hydraTokenHelper.js');
 
-// fetchをグローバルmock
 beforeEach(() => {
-  global.fetch = jest.fn();
-  global.authConfig = {
-    hydra: {
-      HYDRA_USERINFO_URL_INTERNAL: 'http://hydra:4444/userinfo',
-      HYDRA_ADMIN_URL_INTERNAL: 'http://hydra:4445'
-    }
-  };
+  jest.spyOn(globalThis, 'fetch');
 });
-afterEach(() => {
-  jest.resetAllMocks();
+afterEach(() => jest.restoreAllMocks());
+
+const calls = [
+  {
+    name: 'ユーザー情報取得',
+    call: () => getHydraUserInfo('dummy-token', hydraHost),
+    result: { ...user, sub: 'user1' },
+    failure: /ユーザー情報取得失敗/,
+  },
+  {
+    name: 'ログインチャレンジ承認',
+    call: () => acceptLoginChallenge(hydraHost, 'challenge', 'user'),
+    result: redirect,
+    failure: /ログインチャレンジ受け入れ失敗/,
+  },
+  {
+    name: 'コンセントチャレンジ承認',
+    call: () => acceptConsentChallenge(hydraHost, 'challenge', ['openid'], user),
+    result: redirect,
+    failure: /コンセントチャレンジ受け入れ失敗/,
+  },
+  {
+    name: 'コンセントチャレンジ拒否',
+    call: () => rejectConsentChallenge(hydraHost, 'challenge'),
+    result: redirect,
+    failure: /コンセントチャレンジ拒否失敗/,
+  },
+  {
+    name: 'コンセント情報取得',
+    call: () => getConsentRequest(hydraHost, 'challenge'),
+    result: { subject: 'user1', requested_scope: ['openid'] },
+    failure: /コンセントリクエスト取得失敗/,
+  },
+];
+
+it.each(calls)('$name が成功した場合は JSON を返す', async ({ call, result }) => {
+  globalThis.fetch.mockResolvedValueOnce({ ok: true, json: async () => result });
+  await expect(call()).resolves.toEqual(result);
+  expect(globalThis.fetch).toHaveBeenCalledTimes(1);
 });
 
-describe('hydraTokenHelperメソッド網羅テスト', () => {
-  describe('getHydraUserInfo', () => {
-    const dummyReq = { headers: { host: 'localhost' } };
-    it('正常系: ユーザー情報取得成功', async () => {
-      global.fetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ sub: 'user1', email: 'test@example.com' })
-      });
-      const result = await getHydraUserInfo('dummy-token', dummyReq);
-      expect(result).toEqual({ sub: 'user1', email: 'test@example.com' });
-      expect(global.fetch).toHaveBeenCalled();
-    });
-    it('異常系: fetch失敗', async () => {
-      global.fetch.mockResolvedValueOnce({
-        ok: false,
-        text: async () => 'error message',
-        status: 401
-      });
-      await expect(getHydraUserInfo('dummy-token', dummyReq)).rejects.toThrow(/ユーザー情報取得失敗/);
-    });
-  });
-
-  describe('acceptLoginChallenge', () => {
-    const dummyReq = { headers: { host: 'localhost' } };
-    it('正常系: チャレンジ受け入れ成功', async () => {
-      global.fetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ redirect_to: 'http://example.com' })
-      });
-      const result = await acceptLoginChallenge(dummyReq, 'challenge', 'user');
-      expect(result).toEqual({ redirect_to: 'http://example.com' });
-    });
-    it('異常系: fetch失敗', async () => {
-      global.fetch.mockResolvedValueOnce({
-        ok: false,
-        text: async () => 'error',
-        status: 400
-      });
-      await expect(acceptLoginChallenge(dummyReq, 'challenge', 'user')).rejects.toThrow(/ログインチャレンジ受け入れ失敗/);
-    });
-  });
-
-  describe('acceptConsentChallenge', () => {
-    const dummyReq = { headers: { host: 'localhost' } };
-    it('正常系: チャレンジ受け入れ成功', async () => {
-      global.fetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ redirect_to: 'http://example.com' })
-      });
-      const result = await acceptConsentChallenge(dummyReq, 'challenge', ['openid'], { email: 'test@example.com' });
-      expect(result).toEqual({ redirect_to: 'http://example.com' });
-    });
-    it('異常系: fetch失敗', async () => {
-      global.fetch.mockResolvedValueOnce({
-        ok: false,
-        text: async () => 'error',
-        status: 400
-      });
-      await expect(acceptConsentChallenge(dummyReq, 'challenge', ['openid'], { email: 'test@example.com' })).rejects.toThrow(/コンセントチャレンジ受け入れ失敗/);
-    });
-  });
-
-  describe('getConsentRequest', () => {
-    const dummyReq = { headers: { host: 'localhost' } };
-    it('正常系: リクエスト取得成功', async () => {
-      global.fetch.mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ subject: 'user1', requested_scope: ['openid'] })
-      });
-      const result = await getConsentRequest(dummyReq, 'challenge');
-      expect(result).toEqual({ subject: 'user1', requested_scope: ['openid'] });
-    });
-    it('異常系: fetch失敗', async () => {
-      global.fetch.mockResolvedValueOnce({
-        ok: false,
-        text: async () => 'error',
-        status: 404
-      });
-      await expect(getConsentRequest(dummyReq, 'challenge')).rejects.toThrow(/コンセントリクエスト取得失敗/);
-    });
-  });
+it.each(calls)('$name が失敗した場合は応答を解放してエラーを返す', async ({ call, failure }) => {
+  const cancel = jest.fn().mockResolvedValue(undefined);
+  globalThis.fetch.mockResolvedValueOnce({ ok: false, status: 400, body: { cancel } });
+  await expect(call()).rejects.toThrow(failure);
+  expect(cancel).toHaveBeenCalledTimes(1);
 });

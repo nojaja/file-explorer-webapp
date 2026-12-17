@@ -1,30 +1,33 @@
-import express from "express";
-import fs from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
-import { getUserPermissions, getRootPathById } from "../services/authorizationService.js";
-import { isValidWindowsName, resolveStorageDirectory, resolveStoragePath } from "../services/storagePath.js";
-import { receiveUpload, UploadError } from "../services/uploadStream.js";
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import express from 'express';
+import { getRootPathById, getUserPermissions } from '../services/authorizationService.js';
+import { isValidWindowsName, resolveStorageDirectory, resolveStoragePath } from '../services/storagePath.js';
+import { receiveUpload, UploadError } from '../services/uploadStream.js';
+import { extractRequestEmail } from '../util/requestUser.js';
 
 const router = express.Router();
 const MAX_ACTIVE_UPLOADS = 4;
 let activeUploads = 0;
 
-// helper: リクエストから email を抽出
-function _extractEmailFromRequest(req) {
-  const user = req.user || req.session?.passport?.user?.profile || req.session?.user;
-  if (!user) return req.session?.email || null;
-  if (user.profile?.email) return user.profile.email; // Hydra
-  if (user.email) return user.email; // GitLab
-  if (user.username) return user.username; // その他
-  return req.session?.email || null;
-}
-
+/**
+ * アップロードを拒否し、読み残した要求がある場合は接続を閉じる。
+ * @param res HTTP 応答
+ * @param status HTTP 状態コード
+ * @param error 失敗理由
+ */
 function rejectUpload(res, status, error) {
   if (!res.req.complete) res.set('Connection', 'close');
   res.status(status).json({ error });
 }
 
+/**
+ * アップロード先を保存領域内に解決し、必要なディレクトリだけを作成する。
+ * @param rootPathId 保存領域 ID
+ * @param relativePath 保存領域からの相対パス
+ * @returns ファイルを保存するディレクトリの実体パス
+ */
 async function prepareTargetDirectory(rootPathId, relativePath) {
   const configuredRoot = getRootPathById(rootPathId);
   if (!configuredRoot) throw new UploadError(400, 'ROOT_PATHが見つかりません');
@@ -42,7 +45,7 @@ async function prepareTargetDirectory(rootPathId, relativePath) {
   let directory = realRoot;
   for (const segment of segments) {
     const child = path.join(directory, segment);
-    await fs.mkdir(child).catch(error => {
+    await fs.mkdir(child).catch((error) => {
       if (error.code !== 'EEXIST') throw error;
     });
     try {
@@ -55,17 +58,35 @@ async function prepareTargetDirectory(rootPathId, relativePath) {
   return directory;
 }
 
+/**
+ * 保存先 OS とパスの規則に合わないアップロード名を拒否する。
+ * @param filename 検証するファイル名
+ */
 function validateFilename(filename) {
-  if (filename === '.' || filename === '..' || /[/\\\p{Cc}]/u.test(filename) ||
-    (process.platform === 'win32' && !isValidWindowsName(filename))) {
+  if (
+    filename === '.' ||
+    filename === '..' ||
+    /[/\\\p{Cc}]/u.test(filename) ||
+    (process.platform === 'win32' && !isValidWindowsName(filename))
+  ) {
     throw new UploadError(400, 'ファイル名が不正です');
   }
 }
 
+/**
+ * アップロードが使用した一時ディレクトリを削除して空き容量を回復する。
+ * @param directory 作業対象のディレクトリ
+ */
 async function removeTemporaryDirectory(directory) {
   await fs.rm(directory, { recursive: true, force: true, maxRetries: 3 });
 }
 
+/**
+ * ステージング済みファイルを移動し、別ファイルシステムの場合もコピー完了後に公開する。
+ * @param source 移動元の一時ファイルのパス
+ * @param destination 公開するファイルのパス
+ * @param signal 処理の中断を通知するシグナル
+ */
 async function moveFile(source, destination, signal) {
   signal.throwIfAborted();
   try {
@@ -85,6 +106,14 @@ async function moveFile(source, destination, signal) {
   }
 }
 
+/**
+ * アップロード権限とファイル名を確認してから対象の保存領域へ書き込む。
+ * @param email 利用者のメールアドレス
+ * @param fields フォームの項目またはログに渡す追加情報
+ * @param files 保存する一時ファイルの一覧
+ * @param signal 処理の中断を通知するシグナル
+ * @returns 保存したファイル名の一覧
+ */
 async function saveFiles(email, fields, files, signal) {
   if (!fields.rootPathId) throw new UploadError(400, 'rootPathId必須');
   const permissions = getUserPermissions(email, fields.rootPathId);
@@ -100,6 +129,12 @@ async function saveFiles(email, fields, files, signal) {
   return files.map(({ filename }) => filename);
 }
 
+/**
+ * 要求の中断、並行数、ステージングの後始末をまとめて管理する。
+ * @param req HTTP リクエスト
+ * @param res HTTP 応答
+ * @param email 利用者のメールアドレス
+ */
 async function handleUpload(req, res, email) {
   const controller = new AbortController();
   const disconnect = () => controller.abort();
@@ -117,13 +152,7 @@ async function handleUpload(req, res, email) {
     }
     if (!res.destroyed) res.json({ success: true, uploaded });
   } catch (error) {
-    if (error instanceof UploadError) {
-      if (!res.destroyed) rejectUpload(res, error.status, error.message);
-      return;
-    }
-    if (error.name === 'AbortError' && res.destroyed) return;
-    console.error('[upload] エラー', error);
-    if (!res.destroyed) rejectUpload(res, 500, 'アップロード失敗');
+    handleUploadFailure(res, error);
   } finally {
     activeUploads--;
     res.off('close', disconnect);
@@ -131,8 +160,23 @@ async function handleUpload(req, res, email) {
   }
 }
 
+/**
+ * アップロード失敗を HTTP 応答に変換し、切断後の書き込みを防ぐ。
+ * @param {import('express').Response} res アップロードの応答
+ * @param {Error} error 失敗理由
+ */
+function handleUploadFailure(res, error) {
+  if (error instanceof UploadError) {
+    if (!res.destroyed) rejectUpload(res, error.status, error.message);
+    return;
+  }
+  if (error.name === 'AbortError' && res.destroyed) return;
+  console.error('[upload] エラー', error);
+  if (!res.destroyed) rejectUpload(res, 500, 'アップロード失敗');
+}
+
 router.post('/', (req, res) => {
-  const email = _extractEmailFromRequest(req);
+  const email = extractRequestEmail(req);
   if (!email) return rejectUpload(res, 401, '未認証です');
   if (!req.is('multipart/form-data')) return rejectUpload(res, 400, 'アップロードフォームが不正です');
   if (activeUploads >= MAX_ACTIVE_UPLOADS) return rejectUpload(res, 503, 'アップロードが混み合っています');

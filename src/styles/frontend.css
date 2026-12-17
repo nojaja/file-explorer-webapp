@@ -35,7 +35,9 @@
   font-size: 1.1em;
   color: #333;
   margin-bottom: 0.3em;
-  transition: background 0.2s, color 0.2s;
+  transition:
+    background 0.2s,
+    color 0.2s;
   width: 100%;
   max-width: 100%;
   box-sizing: border-box;
@@ -107,9 +109,11 @@
   padding: 0.5em 0;
   margin: 0;
   border-radius: 6px;
-  box-shadow: 0 2px 8px rgba(211,47,47,0.08);
+  box-shadow: 0 2px 8px rgba(211, 47, 47, 0.08);
   border: none;
-  transition: background 0.2s, box-shadow 0.2s;
+  transition:
+    background 0.2s,
+    box-shadow 0.2s;
 }
 
 /* Table styles */
@@ -119,7 +123,8 @@ table {
   margin-top: 1rem;
 }
 
-th, td {
+th,
+td {
   padding: 0.7rem;
   text-align: left;
   border-bottom: 1px solid #eee;
@@ -208,7 +213,9 @@ tr:hover {
   font-weight: 500;
   cursor: pointer;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
-  transition: background 0.2s, box-shadow 0.2s;
+  transition:
+    background 0.2s,
+    box-shadow 0.2s;
 }
 
 .refresh-btn:hover {
@@ -329,18 +336,23 @@ tr:hover {
   text-align: left;
   text-decoration: underline;
 }
-.file-toolbar .icon-btn, .file-toolbar .refresh-btn, .file-toolbar .upload-btn {
+.file-toolbar .icon-btn,
+.file-toolbar .refresh-btn,
+.file-toolbar .upload-btn {
   font-size: 1.1em;
   padding: 0.7em 1.5em;
   border-radius: 6px;
   font-weight: 600;
-  box-shadow: 0 1px 4px rgba(25,118,210,0.08);
+  box-shadow: 0 1px 4px rgba(25, 118, 210, 0.08);
 }
 .file-toolbar .icon-btn {
   background: #fff;
   border: 1.5px solid #1976d2;
   color: #1976d2;
-  transition: background 0.2s, color 0.2s, border 0.2s;
+  transition:
+    background 0.2s,
+    color 0.2s,
+    border 0.2s;
 }
 .file-toolbar .icon-btn:hover:not(:disabled) {
   background: #1976d2;
@@ -356,7 +368,9 @@ tr:hover {
   background: #1976d2;
   border: 1.5px solid #1976d2;
   color: #fff;
-  transition: background 0.2s, box-shadow 0.2s;
+  transition:
+    background 0.2s,
+    box-shadow 0.2s;
 }
 .file-toolbar .refresh-btn:hover {
   background: #1565c0;
@@ -365,7 +379,9 @@ tr:hover {
   background: #1976d2;
   border: 1.5px solid #1976d2;
   color: #fff;
-  transition: background 0.2s, box-shadow 0.2s;
+  transition:
+    background 0.2s,
+    box-shadow 0.2s;
 }
 .file-toolbar .upload-btn:hover {
   background: #1565c0;
@@ -392,11 +408,21 @@ tr:hover {
   color: #fff;
   margin-left: 0.3em;
 }
-#login-status .badge.gitlab { background: #fc6d26; }
-#login-status .badge.hydra { background: #009688; }
-#login-status .badge.github { background: #333; }
-#login-status .badge.none { background: #4caf50; }
-#login-status .badge.unknown { background: #757575; }
+#login-status .badge.gitlab {
+  background: #fc6d26;
+}
+#login-status .badge.hydra {
+  background: #009688;
+}
+#login-status .badge.github {
+  background: #333;
+}
+#login-status .badge.none {
+  background: #4caf50;
+}
+#login-status .badge.unknown {
+  background: #757575;
+}
 
 /* 操作列ボタン */
 .actions .icon-btn {
@@ -406,7 +432,9 @@ tr:hover {
   font-size: 1.2rem;
   padding: 0.2em 0.5em;
   border-radius: 4px;
-  transition: background 0.2s, color 0.2s;
+  transition:
+    background 0.2s,
+    color 0.2s;
 }
 .actions .icon-btn:hover {
   background: #e3f2fd;
@@ -428,17 +456,18 @@ tr:hover {
   background: #b71c1c !important;
 }
 
-
 .dragover-upload {
   position: relative;
   /* upload-area風のカバー */
-  background: rgba(248,250,252,0.95) !important;
+  background: rgba(248, 250, 252, 0.95) !important;
   border: 2px dashed #1976d2 !important;
   border-radius: 8px;
-  transition: background 0.2s, border-color 0.2s;
+  transition:
+    background 0.2s,
+    border-color 0.2s;
 }
 .dragover-upload::after {
-  content: 'ここにファイルをドロップしてアップロード';
+  content: "ここにファイルをドロップしてアップロード";
   position: absolute;
   top: 50%;
   left: 50%;
@@ -446,12 +475,12 @@ tr:hover {
   color: #1976d2;
   font-size: 1.3em;
   font-weight: bold;
-  background: rgba(255,255,255,0.85);
+  background: rgba(255, 255, 255, 0.85);
   padding: 1em 2em;
   border-radius: 8px;
   pointer-events: none;
   z-index: 10;
-  box-shadow: 0 2px 8px rgba(25,118,210,0.08);
+  box-shadow: 0 2px 8px rgba(25, 118, 210, 0.08);
 }
 @media (max-width: 900px) {
   .container.layout {

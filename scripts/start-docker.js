@@ -5,6 +5,11 @@ const DEFAULT_GITLAB_HOST_PORT = 8929;
 const DEFAULT_GITLAB_SSH_HOST_PORT = 2222;
 const MAX_PORT_SCAN = 20;
 
+/**
+ * 対象ポートで一時的に待ち受け、Docker 起動前に競合を確認する。
+ * @param port 確認するポート番号
+ * @returns 対象ポートで待ち受けできるかどうか
+ */
 async function isPortAvailable(port) {
   return new Promise((resolve) => {
     const server = net.createServer();
@@ -21,6 +26,12 @@ async function isPortAvailable(port) {
   });
 }
 
+/**
+ * 環境変数の指定を優先し、未指定の場合は既定値付近の空きポートを選ぶ。
+ * @param envName ポートを指定する環境変数の名前
+ * @param defaultPort ポート探索を始める番号
+ * @returns Compose に渡すポート番号
+ */
 async function resolvePort(envName, defaultPort) {
   const explicitPort = process.env[envName];
   if (explicitPort) {
@@ -29,7 +40,6 @@ async function resolvePort(envName, defaultPort) {
 
   for (let offset = 0; offset < MAX_PORT_SCAN; offset += 1) {
     const candidate = defaultPort + offset;
-    // eslint-disable-next-line no-await-in-loop
     if (await isPortAvailable(candidate)) {
       return String(candidate);
     }
@@ -38,6 +48,7 @@ async function resolvePort(envName, defaultPort) {
   throw new Error(`${envName} に利用可能なポートが見つかりませんでした。`);
 }
 
+/** GitLab の公開ポートを予約できる範囲で選び、Compose に起動設定を渡す。 */
 async function main() {
   const gitlabHostPort = await resolvePort('GITLAB_HOST_PORT', DEFAULT_GITLAB_HOST_PORT);
   const gitlabSshHostPort = await resolvePort('GITLAB_SSH_HOST_PORT', DEFAULT_GITLAB_SSH_HOST_PORT);

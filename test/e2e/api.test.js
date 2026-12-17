@@ -4,49 +4,54 @@ import { hydraLogin } from './helpers/hydraLogin.js';
 import { uploadFileInPage } from './helpers/fileupload.js';
 import { putTestData, readTestData, removeTestData } from './helpers/testDataCRUD.js';
 
+/**
+ * 同じ認証セッションを使ってファイル API を呼び出し、ステータスと本文を確認できるようにする。
+ * @param {import('@playwright/test').Page} page ブラウザページ
+ * @param {string} url API の URL
+ * @param {string} [method] HTTP メソッド
+ * @returns {Promise<{status: number, text: string}>} API の応答
+ */
+async function callFileApi(page, url, method = 'GET') {
+    const response = await page.request.fetch(url, { method });
+    return { status: response.status(), text: await response.text() };
+}
+
+/**
+ * 削除後の一覧を取得し、削除の対象が残っているかを確認できるようにする。
+ * @param {import('@playwright/test').Page} page ブラウザページ
+ * @param {string} rootPathId 保存領域 ID
+ * @returns {Promise<object[]>} 保存領域のファイル一覧
+ */
+async function listFiles(page, rootPathId) {
+    const response = await page.request.get(`api/list?rootPathId=${rootPathId}`);
+    expect(response.status()).toBe(200);
+    return (await response.json()).files;
+}
+
 test.describe('APIサーバ基本機能', () => {
     const baseUrl = getBaseUrl();
 
-    test('ファイル一覧取得APIが200を返す', async ({ page }) => {
-        // Hydraログインフローを共通ヘルパーで実行
-        await hydraLogin(page, baseUrl);
-        // 認証後に/api/listへアクセス
-        const res = await page.request.get(`api/list`);
-        const status = res.status();
-        let bodyText = '';
-        try {
-            bodyText = await res.text();
-        } catch (e) {
-            bodyText = '[body取得失敗]';
-        }
-        console.log('🔎 /api/list status:', status);
-        console.log('🔎 /api/list body:', bodyText);
-        await expect(status).toBe(200);
-        // JSONパースできるかも確認
-        const data = JSON.parse(bodyText);
-        await expect(Array.isArray(data.files)).toBe(true);
-        console.log('✅ 認証後の/api/listレスポンス確認完了');
-    });
-    test('存在しないフォルダのファイル一覧取得APIが400を返す', async ({ page }) => {
-        // Hydraログインフローを共通ヘルパーで実行
-        await hydraLogin(page, baseUrl);
-        // 認証後に/api/listへアクセス
-        const res = await page.request.get(`api/list?rootPathId=main&path=__notfound__`);
-        const status = res.status();
-        let bodyText = '';
-        try {
-            bodyText = await res.text();
-        } catch (e) {
-            bodyText = '[body取得失敗]';
-        }
-        console.log('🔎 /api/list status:', status);
-        console.log('🔎 /api/list body:', bodyText);
-        await expect(status).toBe(400);
-        // JSONパースできるかも確認
-        const data = JSON.parse(bodyText);
-        await expect(data.error).toMatch(/ディレクトリ '__notfound__' が見つからないか、アクセスできない。/);
-        console.log('✅ 認証後の/api/listレスポンス確認完了');
-    });
+    for (const { title, endpoint, status, verify } of [
+        {
+            title: 'ファイル一覧取得APIが200を返す',
+            endpoint: 'api/list',
+            status: 200,
+            verify: (data) => expect(Array.isArray(data.files)).toBe(true),
+        },
+        {
+            title: '存在しないフォルダのファイル一覧取得APIが400を返す',
+            endpoint: 'api/list?rootPathId=main&path=__notfound__',
+            status: 400,
+            verify: (data) => expect(data.error).toMatch(/ディレクトリ '__notfound__' が見つからないか、アクセスできない。/),
+        },
+    ]) {
+        test(title, async ({ page }) => {
+            await hydraLogin(page, baseUrl);
+            const response = await page.request.get(endpoint);
+            expect(response.status()).toBe(status);
+            verify(await response.json());
+        });
+    }
 
     test('ファイルのアップロードAPIを直接叩いて登録できたかを検証する', async ({ page }) => {
         // Hydra認証フローを通過してログイン状態にする
@@ -104,20 +109,8 @@ test.describe('APIサーバ基本機能', () => {
         const apiUrl = new URL(`api/download/file?rootPathId=${rootPathId}&path=${encodeURIComponent('/' + downloadFileName)}`, baseUrl).toString();
 
         // page.evaluate 内で fetch を行い、ブラウザの認証クッキーを利用する
-        const apiResult = await page.evaluate(async (url) => {
-            try {
-                const resp = await fetch(url, { method: 'GET', credentials: 'same-origin' });
-                const status = resp.status;
-                const contentDisposition = resp.headers.get('content-disposition') || '';
-                const contentType = resp.headers.get('content-type') || '';
-                const text = await resp.text();
-                return { status, contentDisposition, contentType, text };
-            } catch (err) {
-                return { error: String(err) };
-            }
-        }, apiUrl);
+        const apiResult = await callFileApi(page, apiUrl);
 
-        if (apiResult.error) throw new Error('API fetch failed: ' + apiResult.error);
         await expect(apiResult.status).toBe(200);
         // Content-Disposition は環境差があるため必須チェックは行わない
         await expect(apiResult.text.length).toBeGreaterThan(0);
@@ -137,20 +130,8 @@ test.describe('APIサーバ基本機能', () => {
         const apiUrl = new URL(`api/download/file?rootPathId=${rootPathId}&path=${pathParam}`, baseUrl).toString();
 
         // page.evaluate 内で fetch を行い、ブラウザの認証クッキーを利用する
-        const apiResult = await page.evaluate(async (url) => {
-            try {
-                const resp = await fetch(url, { method: 'GET', credentials: 'same-origin' });
-                const status = resp.status;
-                const contentDisposition = resp.headers.get('content-disposition') || '';
-                const contentType = resp.headers.get('content-type') || '';
-                const text = await resp.text();
-                return { status, contentDisposition, contentType, text };
-            } catch (err) {
-                return { error: String(err) };
-            }
-        }, apiUrl);
+        const apiResult = await callFileApi(page, apiUrl);
 
-        if (apiResult.error) throw new Error('API fetch failed: ' + apiResult.error);
         expect(apiResult.status).toBe(404);
     });
 
@@ -166,18 +147,12 @@ test.describe('APIサーバ基本機能', () => {
 
         // ファイル削除APIで削除
         const deleteUrl = new URL(`api/delete/file?rootPathId=${rootPathId}&path=${encodeURIComponent('/' + deleteFileName)}`, baseUrl).toString();
-        const deleteResult = await page.evaluate(async (url) => {
-            const resp = await fetch(url, { method: 'DELETE', credentials: 'same-origin' });
-            return { status: resp.status, text: await resp.text() };
-        }, deleteUrl);
+        const deleteResult = await callFileApi(page, deleteUrl, 'DELETE');
         await expect([200]).toContain(deleteResult.status);
         
         // 削除後、ファイル一覧APIで存在しないことを確認
-        const listResAfter = await page.request.get(`api/list?rootPathId=${rootPathId}`);
-        await expect(listResAfter.status()).toBe(200);
-        const listBodyAfter = await listResAfter.text();
-        const listJsonAfter = JSON.parse(listBodyAfter);
-        await expect(listJsonAfter.files.some(f => f.name === deleteFileName)).toBe(false);
+        const remainingFiles = await listFiles(page, rootPathId);
+        await expect(remainingFiles.some(f => f.name === deleteFileName)).toBe(false);
 
     });
 
@@ -210,31 +185,16 @@ test.describe('APIサーバ基本機能', () => {
         // フォルダ削除APIを呼び出す
         const deleteUrl = new URL(`api/delete/file?rootPathId=${rootPathId}&path=${encodeURIComponent(folderName)}`, baseUrl).toString();
 
-        const resp = await page.request.delete(deleteUrl);
-        const deleteResult = { status: resp.status(), text: await resp.text() };
-
-
-        // const deleteResult = await page.evaluate(async (url) => {
-        //     try {
-        //         const resp = await fetch(url, { method: 'DELETE', credentials: 'same-origin' });
-        //         return { status: resp.status, text: await resp.text() };
-        //     } catch (err) {
-        //         console.error('Error occurred while deleting folder:', err);
-        //         return { status: 500, text: 'Internal Server Error' };
-        //     }
-        // }, deleteUrl);
+        const deleteResult = await callFileApi(page, deleteUrl, 'DELETE');
 
         // 削除成功を期待（環境によっては処理に時間がかかるため200以外の一時的コードを許容したい場合は適宜調整）
         await expect([200]).toContain(deleteResult.status);
 
         // 削除後、一覧APIでフォルダが存在しないことを確認
-        const listResAfter = await page.request.get(`api/list?rootPathId=${rootPathId}`);
-        await expect(listResAfter.status()).toBe(200);
-        const listBodyAfter = await listResAfter.text();
-        const listJsonAfter = JSON.parse(listBodyAfter);
+        const remainingFiles = await listFiles(page, rootPathId);
         // フォルダ名がそのままリストに出る実装か、またはファイル名でチェックする実装かで検証を変えてください
         // ここではファイルの一覧に folder 内のファイルが存在しないことを確認
-        const anyRemaining = listJsonAfter.files.some(f => (f.path || f.name || '').startsWith(folderName.replace(/^\/+/, '')));
+        const anyRemaining = remainingFiles.some(f => (f.path || f.name || '').startsWith(folderName.replace(/^\/+/, '')));
         await expect(anyRemaining).toBe(false);
 
     });
@@ -249,19 +209,13 @@ test.describe('APIサーバ基本機能', () => {
 
         // ファイル削除APIで削除
         const deleteUrl = new URL(`api/delete/file?rootPathId=${rootPathId}&path=${encodeURIComponent('/' + deleteFileName)}`, baseUrl).toString();
-        const deleteResult = await page.evaluate(async (url) => {
-            const resp = await fetch(url, { method: 'DELETE', credentials: 'same-origin' });
-            return { status: resp.status, text: await resp.text() };
-        }, deleteUrl);
+        const deleteResult = await callFileApi(page, deleteUrl, 'DELETE');
         expect([404]).toContain(deleteResult.status);
         
         
         // 削除後、ファイル一覧APIで存在しないことを確認
-        const listResAfter = await page.request.get(`api/list?rootPathId=${rootPathId}`);
-        expect(listResAfter.status()).toBe(200);
-        const listBodyAfter = await listResAfter.text();
-        const listJsonAfter = JSON.parse(listBodyAfter);
-        expect(listJsonAfter.files.some(f => f.name === deleteFileName)).toBe(false);
+        const remainingFiles = await listFiles(page, rootPathId);
+        expect(remainingFiles.some(f => f.name === deleteFileName)).toBe(false);
 
     });
 });

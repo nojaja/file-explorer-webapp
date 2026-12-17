@@ -1,23 +1,23 @@
 import { jest } from '@jest/globals';
 // 削除サービスのユニットテスト
-import * as deleteService from '../../src/backend/services/deleteService.js';
-import { getRootPathById } from '../../src/backend/services/authorizationService.js';
 import fs from 'fs/promises';
-import os from 'os';
 import path from 'path';
+import { useStorageFixture } from './storageFixture.js';
 
-jest.mock('../../src/backend/services/authorizationService.js');
+const batchFolder = 'batch-folder';
+const batchFile = 'batch-valid.txt';
+
+const getRootPathById = jest.fn();
+jest.unstable_mockModule('../../src/backend/services/authorizationService.js', () => ({ getRootPathById }));
+const deleteService = await import('../../src/backend/services/deleteService.js');
 
 describe('deleteService', () => {
   let testDir;
   let req, res;
+  const fixture = useStorageFixture('storage-delete-', getRootPathById);
 
-  beforeAll(async () => {
-    testDir = await fs.mkdtemp(path.join(os.tmpdir(), 'storage-delete-'));
-    getRootPathById.mockImplementation(id => id === 'testroot' ? testDir : null);
-  });
-  afterAll(async () => {
-    await fs.rm(testDir, { recursive: true, force: true });
+  beforeAll(() => {
+    testDir = fixture.directory;
   });
   beforeEach(() => {
     req = { query: { rootPathId: 'testroot', path: 'del.txt' }, authorizedRootPathId: 'testroot' };
@@ -99,23 +99,23 @@ describe('deleteService', () => {
   it('削除できるファイルを削除し、失敗したパスと理由を入力順で返す', async () => {
     const target = path.join(testDir, 'batch-ok.txt');
     await fs.writeFile(target, 'delete');
-    await fs.mkdir(path.join(testDir, 'batch-folder'));
-    req.body = { paths: ['batch-ok.txt', 'batch-missing.txt', '../outside', 'batch-folder'] };
+    await fs.mkdir(path.join(testDir, batchFolder));
+    req.body = { paths: ['batch-ok.txt', 'batch-missing.txt', '../outside', batchFolder] };
     await deleteService.deleteFiles(req, res);
     expect(res.json).toHaveBeenCalledWith({
       deletedCount: 1,
       failures: [
         { path: 'batch-missing.txt', status: 404, error: expect.any(String) },
         { path: '../outside', status: 403, error: expect.any(String) },
-        { path: 'batch-folder', status: 400, error: expect.any(String) }
+        { path: batchFolder, status: 400, error: expect.any(String) }
       ]
     });
     await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
-    expect((await fs.lstat(path.join(testDir, 'batch-folder'))).isDirectory()).toBe(true);
+    expect((await fs.lstat(path.join(testDir, batchFolder))).isDirectory()).toBe(true);
   });
 
   it.each([
-    null, [], ['batch-valid.txt', 42], ['batch-valid.txt', 'batch-valid.txt'],
+    null, [], [batchFile, 42], [batchFile, batchFile],
     Array.from({ length: 1001 }, (_, index) => `file-${index}.txt`)
   ].map(paths => [paths]))('不正な一括リクエストを拒否する', async paths => {
     await deleteService.deleteFiles({ ...req, body: { paths } }, res);

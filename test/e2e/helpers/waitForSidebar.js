@@ -1,11 +1,16 @@
 // 共通の待機ヘルパ: サイドバーかログインボタンのいずれかが描画されるまで待つ
+/**
+ * サイドバーまたはログイン画面が表示されるまで待ち、画面状態を判別する。
+ * @param page 対象ページ
+ * @param options 操作時のオプション
+ */
 export async function waitForSidebarOrLogin(page, options = {}) {
   const timeout = options.timeout || 15000;
   // 優先的にサイドバーの認証領域を待つ
   try {
     await page.waitForSelector('#sidebar-auth', { timeout });
     return;
-  } catch (err) {
+  } catch {
     // サイドバーが来なければ、個別のログインボタンを待つ
   }
   const candidates = ['#hydra-login-btn', '#login-gitlab-btn', '#login-github-btn', '#login-gitlab-btn'];
@@ -13,7 +18,7 @@ export async function waitForSidebarOrLogin(page, options = {}) {
     try {
       await page.waitForSelector(sel, { timeout: 2000 });
       return;
-    } catch (_) {
+    } catch {
       // 次の候補へ
     }
   }

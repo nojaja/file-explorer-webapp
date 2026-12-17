@@ -12,6 +12,7 @@ export class CustomHandlebarsFactory {
     this.init();
   }
 
+  /** テンプレートのコンパイルに先立ち、描画で使うヘルパーを登録する。 */
   init() {
     this.registerHelpers();
   }
@@ -21,33 +22,29 @@ export class CustomHandlebarsFactory {
    */
   registerHelpers() {
     // concat: 文字列結合ヘルパー
-    this.handlebars.registerHelper('concat', function() {
+    this.handlebars.registerHelper('concat', function () {
       // 最後の引数はoptionsオブジェクト
       return Array.from(arguments).slice(0, -1).join('');
     });
     // breaklines: 改行を<br />に変換
-    this.handlebars.registerHelper("breaklines", function (text) {
+    this.handlebars.registerHelper('breaklines', (text) => {
       if (!text) return '';
       const ret = Handlebars.Utils.escapeExpression(text).replace(/\n/g, '<br />');
       return new Handlebars.SafeString(ret);
     });
-    // ifEquals: 2値比較の条件分岐
-    this.handlebars.registerHelper('ifEquals', function (arg1, arg2, _options) {
-      return (arg1 == arg2) ? _options.fn(this) : _options.inverse(this);
-    });
-  // log:ログ出力用ヘルパー
-  // 記載例： {{log var1 var2}}
-    this.handlebars.registerHelper('log', function (arg1, arg2) {
+    // log:ログ出力用ヘルパー
+    // 記載例： {{log var1 var2}}
+    this.handlebars.registerHelper('log', (arg1, arg2) => {
       console.log('[Handlebars Helper Log]', arg1, arg2);
       return '';
     });
   }
 
-/**
- * テンプレートファイルを取得してコンパイル
- * @param {string} templateName - テンプレート名（拡張子なし）
- * @returns {Promise<Function>} - コンパイル済みテンプレート関数
- */
+  /**
+   * テンプレートファイルを取得してコンパイル
+   * @param {string} templateName - テンプレート名（拡張子なし）
+   * @returns {Promise<Function>} - コンパイル済みテンプレート関数
+   */
   async getPageTemplate(templateName) {
     if (this.templateCache.has(templateName)) {
       return this.templateCache.get(templateName);
@@ -59,10 +56,10 @@ export class CustomHandlebarsFactory {
       if (!response.ok) {
         throw new Error(`テンプレート取得失敗: ${url} (${response.status})`);
       }
-      
+
       const templateSource = await response.text();
       const template = this.handlebars.compile(templateSource);
-      
+
       // キャッシュに保存
       this.templateCache.set(templateName, template);
       return template;
@@ -76,7 +73,7 @@ export class CustomHandlebarsFactory {
    * テンプレートキャッシュをクリア
    */
   clearTemplateCache() {
-    Object.keys(this.templateCache).forEach(key => {
+    Object.keys(this.templateCache).forEach((key) => {
       delete this.templateCache[key];
     });
   }

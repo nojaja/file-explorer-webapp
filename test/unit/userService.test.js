@@ -11,6 +11,8 @@ import {
   removeAllowedEmail
 } from '../../src/backend/services/userService.js';
 
+const removedUserEmail = 'del@example.com';
+
 describe('userService', () => {
   beforeEach(() => {
     initializeAllowedEmails();
@@ -49,8 +51,8 @@ describe('userService', () => {
   });
 
   it('removeAllowedEmailで許可リストから削除', () => {
-    addAllowedEmail('del@example.com');
-    removeAllowedEmail('del@example.com');
-    expect(isEmailAuthorized('del@example.com')).toBe(false);
+    addAllowedEmail(removedUserEmail);
+    removeAllowedEmail(removedUserEmail);
+    expect(isEmailAuthorized(removedUserEmail)).toBe(false);
   });
 });

@@ -1,0 +1,7 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "entryPoints": ["src/backend", "src/frontend/js"],
+  "plugin": ["typedoc-plugin-markdown"],
+  "out": "docs/typedoc-md",
+  "readme": "none"
+}

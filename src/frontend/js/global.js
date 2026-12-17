@@ -13,49 +13,31 @@ export function exportGlobalFunctions() {
   if (!fileManager) fileManager = FileManager.getInstance();
 
   // ROOT_PATH選択
-  window.selectRootPath = async function(rootPathId) {
-    return await fileManager.selectRootPath(rootPathId);
-  };
+  window.selectRootPath = async (rootPathId) => await fileManager.selectRootPath(rootPathId);
 
   // ディレクトリ遷移
-  window.changeDir = async function(path) {
-    return await fileManager.changeDir(path);
-  };
+  window.changeDir = async (path) => await fileManager.changeDir(path);
 
   // ファイル削除
-  window.deleteFile = async function(path) {
-    return await fileManager.deleteFile(path);
-  };
+  window.deleteFile = async (path) => await fileManager.deleteFile(path);
 
   // ログアウト
-  window.logout = async function() {
-    return await authManager.logout();
-  };
+  window.logout = async () => await authManager.logout();
 
   // 認証状態更新
-  window.updateLoginStatus = async function() {
-    return await authManager.updateLoginStatus();
-  };
+  window.updateLoginStatus = async () => await authManager.updateLoginStatus();
 
   // ファイル一覧取得
-  window.fetchFiles = async function(path) {
-    return await fileManager.fetchFiles(path);
-  };
+  window.fetchFiles = async (path) => await fileManager.fetchFiles(path);
 
   // ROOT_PATH一覧取得
-  window.fetchRootPaths = async function() {
-    return await fileManager.fetchRootPaths();
-  };
+  window.fetchRootPaths = async () => await fileManager.fetchRootPaths();
 
   // アップロード領域表示制御
-  window.updateUploadAreaVisibility = function() {
-    return fileManager.updateUploadAreaVisibility();
-  };
+  window.updateUploadAreaVisibility = () => fileManager.updateUploadAreaVisibility();
 
   // アップロード処理
-  window.handleUpload = async function(files) {
-    return await fileManager.handleUpload(files);
-  };
+  window.handleUpload = async (files) => await fileManager.handleUpload(files);
 
   console.log('[Global] グローバル関数の公開完了');
 }

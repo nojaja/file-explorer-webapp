@@ -4,21 +4,21 @@ import { renderTemplate } from './view.js';
  * 認証管理クラス
  */
 export class AuthManager {
+  /** @type {AuthManager | undefined} */
+  static _instance;
+
   constructor() {
-    // シングルトン: 既にインスタンスがあればそれを返す
-    if (AuthManager._instance) return AuthManager._instance;
     this.authConfig = null;
     this.isAuthenticated = false;
     this.currentUser = null;
-    // シングルトン登録
-    AuthManager._instance = this;
   }
   /**
    * シングルトン取得
-   * @returns {FileManager}
+   * @returns {AuthManager} 画面内で共有する認証管理インスタンス
    */
   static getInstance() {
-    return AuthManager._instance || new AuthManager();
+    AuthManager._instance ??= new AuthManager();
+    return AuthManager._instance;
   }
   /**
    * 認証設定の読み込み
@@ -32,7 +32,6 @@ export class AuthManager {
 
       // グローバルに設定（既存コードとの互換性）
       window.authConfig = this.authConfig;
-
     } catch (e) {
       console.error('[AuthManager] authConfig取得失敗:', e);
       this.authConfig = null;
@@ -46,7 +45,7 @@ export class AuthManager {
   async updateLoginStatus() {
     try {
       const sidebarAuth = document.getElementById('sidebar-auth');
-      
+
       if (!sidebarAuth) {
         console.warn('[AuthManager] sidebarAuth not found. ステータス表示をスキップ');
         return;
@@ -55,21 +54,19 @@ export class AuthManager {
       // 認証状態取得
       const res = await fetch('./auth/status');
       const data = await res.json();
-      
+
       sidebarAuth.innerHTML = '';
-      
+
       if (data.authenticated) {
         this.isAuthenticated = true;
         this.currentUser = data.user;
-        
+
         await this.renderAuthenticatedState(sidebarAuth, data);
-        
+
         // メインコンテンツの表示
-        const mainContent = document.getElementById('main-content');
-        if (mainContent) mainContent.style.display = '';
-        
+        this._setMainContentVisibility(true);
+
         window.isAuthenticated = true;
-        
       } else {
         this.isAuthenticated = false;
         this.currentUser = null;
@@ -77,53 +74,62 @@ export class AuthManager {
         await this.renderUnauthenticatedState(sidebarAuth);
 
         // メインコンテンツの非表示
-        const mainContent = document.getElementById('main-content');
-        if (mainContent) mainContent.style.display = 'none';
+        this._setMainContentVisibility(false);
 
         window.isAuthenticated = false;
       }
-      
     } catch (e) {
       console.error('[AuthManager] 認証状態取得エラー:', e);
       this.isAuthenticated = false;
       window.isAuthenticated = false;
-      
+
       const loginStatusSpan = document.getElementById('login-status-span');
       if (loginStatusSpan) loginStatusSpan.textContent = '認証状態取得失敗';
-      
-      const mainContent = document.getElementById('main-content');
-      if (mainContent) mainContent.style.display = 'none';
+
+      this._setMainContentVisibility(false);
     }
   }
 
   /**
+   * 認証結果に応じてメイン表示を更新し、レイアウト読込前でも状態更新を続けられるようにする。
+   * @param {boolean} visible メイン表示を見せるかどうか
+   */
+  _setMainContentVisibility(visible) {
+    const mainContent = document.getElementById('main-content');
+    if (mainContent) mainContent.style.display = visible ? '' : 'none';
+  }
+
+  /**
    * 認証済み状態の描画
+   * @param sidebarAuth サイドバーの認証欄
+   * @param data API から受け取ったデータ
    */
   async renderAuthenticatedState(sidebarAuth, data) {
     // プロバイダーバッジを追加
     const providerName = data.provider || 'unknown';
-    const providerLabel = {
-      'github': 'GitHub',
-      'gitlab': 'GitLab',
-      'hydra': 'Hydra',
-      'none': '認証なし',
-      'unknown': 'OAuth'
-    }[providerName] || 'OAuth';
-    
-  // ユーザー名取得（displayName優先、なければusername）
-  const userName = data.user?.displayName || data.user?.username || '';
-    
+    const providerLabel =
+      {
+        github: 'GitHub',
+        gitlab: 'GitLab',
+        hydra: 'Hydra',
+        none: '認証なし',
+        unknown: 'OAuth',
+      }[providerName] || 'OAuth';
+
+    // ユーザー名取得（displayName優先、なければusername）
+    const userName = data.user?.displayName || data.user?.username || '';
+
     const templateData = {
       authenticated: true,
       userName,
       providerName,
-      providerLabel
+      providerLabel,
     };
-    
+
     try {
       const html = await renderTemplate('auth-status', templateData);
       sidebarAuth.innerHTML = html;
-      
+
       // ログアウトボタンのイベントリスナーを追加
       const logoutBtn = document.getElementById('logout-btn');
       if (logoutBtn) {
@@ -141,49 +147,52 @@ export class AuthManager {
 
   /**
    * 未認証状態の描画
+   * @param sidebarAuth サイドバーの認証欄
    */
   async renderUnauthenticatedState(sidebarAuth) {
     // ログインボタンを認証方式ごとに動的生成
     const loginButtons = [];
-    
+
     if (this.authConfig?.gitlab) {
       loginButtons.push({
         id: 'login-gitlab-btn',
         text: 'GitLabでログイン',
-        href: './auth/gitlab'
+        href: './auth/gitlab',
       });
     }
-    
+
     if (this.authConfig?.hydra) {
       loginButtons.push({
         id: 'hydra-login-btn',
         text: 'Hydraでログイン',
-        href: './auth/hydra'
+        href: './auth/hydra',
       });
     }
-    
+
     if (this.authConfig?.github) {
       loginButtons.push({
         id: 'login-github-btn',
         text: 'GitHubでログイン',
-        href: './auth/github'
+        href: './auth/github',
       });
     }
-    
+
     const templateData = {
       authenticated: false,
-      loginButtons
+      loginButtons,
     };
-    
+
     try {
       const html = await renderTemplate('auth-status', templateData);
       sidebarAuth.innerHTML = html;
-      
+
       // ログインボタンのイベントリスナーを追加
-      loginButtons.forEach(button => {
+      loginButtons.forEach((button) => {
         const btn = document.getElementById(button.id);
         if (btn) {
-          btn.onclick = () => { window.location.href = button.href; };
+          btn.onclick = () => {
+            window.location.href = button.href;
+          };
         }
       });
     } catch (error) {

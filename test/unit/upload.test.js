@@ -6,22 +6,26 @@ import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
+import { jest } from '@jest/globals';
 import request from 'supertest';
-import uploadRouter from '../../src/backend/routes/upload.js';
-import { getRootPathById, getUserPermissions } from '../../src/backend/services/authorizationService.js';
 import { receiveUpload } from '../../src/backend/services/uploadStream.js';
 
-jest.mock('../../src/backend/services/authorizationService.js', () => ({
-  getRootPathById: jest.fn(),
-  getUserPermissions: jest.fn()
+const uploadApi = '/api/upload';
+
+const getRootPathById = jest.fn();
+const getUserPermissions = jest.fn();
+jest.unstable_mockModule('../../src/backend/services/authorizationService.js', () => ({
+  getRootPathById,
+  getUserPermissions,
 }));
+const { default: uploadRouter } = await import('../../src/backend/routes/upload.js');
 
 const app = express();
 app.use((req, res, next) => {
   if (req.get('X-Test-Login') === 'yes') req.user = { profile: { email: 'test@example.com' } };
   next();
 });
-app.use('/api/upload', uploadRouter);
+app.use(uploadApi, uploadRouter);
 
 let workspace;
 let stagingRoot;
@@ -43,10 +47,18 @@ afterEach(async () => {
   await fs.rm(workspace, { recursive: true, force: true });
 });
 
+/**
+ * アップロードルートへの要求にテストの認証状態を付ける。
+ * @returns 認証済みのアップロード要求
+ */
 function authenticatedUpload() {
-  return request(app).post('/api/upload').set('X-Test-Login', 'yes');
+  return request(app).post(uploadApi).set('X-Test-Login', 'yes');
 }
 
+/**
+ * 非同期の後始末を確認するため、条件が成立するまで期限付きで待機する。
+ * @param check 完了を判定する関数
+ */
 async function eventually(check) {
   for (let attempt = 0; attempt < 100; attempt++) {
     if (await check()) return;
@@ -56,7 +68,7 @@ async function eventually(check) {
 }
 
 test('ログインしていなければ multipart の解析前に 401 を返す', async () => {
-  await request(app).post('/api/upload').set('Content-Type', 'multipart/form-data')
+  await request(app).post(uploadApi).set('Content-Type', 'multipart/form-data')
     .send('invalid form').expect(401, { error: '未認証です' });
   expect(getUserPermissions).not.toHaveBeenCalled();
   expect(await fs.readdir(stagingRoot)).toEqual([]);
@@ -124,7 +136,7 @@ test('受信中に一時ファイルへ書き込み、通信切断時に削除�
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
   const upload = http.request({
-    host: '127.0.0.1', port: server.address().port, path: '/api/upload', method: 'POST',
+    host: '127.0.0.1', port: server.address().port, path: uploadApi, method: 'POST',
     headers: { 'Content-Type': 'multipart/form-data; boundary=test-boundary', 'X-Test-Login': 'yes' }
   });
   upload.on('error', () => {});

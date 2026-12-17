@@ -1,31 +1,22 @@
-import express from "express";
-import { getUserPermissions } from "../services/authorizationService.js";
-import { accessAuthorizationMiddleware } from "../middlewares/authMiddleware.js"; // 認証＋アクセス権限ミドルウェアに変更
-import { logger } from "../util/logger.js";
+import express from 'express';
+import { accessAuthorizationMiddleware } from '../middlewares/authMiddleware.js'; // 認証＋アクセス権限ミドルウェアに変更
+import { getUserPermissions } from '../services/authorizationService.js';
+import { logger } from '../util/logger.js';
+import { extractRequestEmail } from '../util/requestUser.js';
 
 const router = express.Router();
-
-// helper: リクエストから email を抽出
-function _extractEmailFromRequest(req) {
-  const user = req.user || req.session?.passport?.user?.profile || req.session?.user;
-  if (!user) return req.session?.email || null;
-  if (user.profile?.email) return user.profile.email; // Hydra
-  if (user.email) return user.email; // GitLab
-  if (user.username) return user.username; // その他
-  return req.session?.email || null;
-}
 
 // 指定ROOT_PATHの権限を返すAPI
 // GET /api/permissions?rootPathId=xxx
 router.get('/', accessAuthorizationMiddleware, (req, res) => {
-  const email = _extractEmailFromRequest(req);
+  const email = extractRequestEmail(req);
   const rootPathId = req.query.rootPathId;
   if (!email) {
     logger.warn('auth.permissions.unauthenticated', { req, status: 401 });
     return res.status(401).json({ error: '未認証です' });
   }
 
-  if (!rootPathId) return res.status(400).json({ error: 'rootPathId必須' });
+  if (typeof rootPathId !== 'string' || !rootPathId) return res.status(400).json({ error: 'rootPathId必須' });
 
   try {
     const permissions = getUserPermissions(email, rootPathId);

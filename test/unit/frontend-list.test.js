@@ -1,10 +1,22 @@
+/** @jest-environment ./test/jest-environment-dom.js */
 import fs from 'node:fs';
 import { jest } from '@jest/globals';
 import { FileManager } from '../../src/frontend/js/file.js';
 import router from '../../src/frontend/js/router.js';
 
+const nextPageId = 'file-page-next';
+const deleteSelectedId = 'file-delete-selected';
+const deleteResultId = 'file-delete-result';
+const previousPageId = 'file-page-prev';
+const firstFileName = 'file-001.txt';
+
 const root = { id: 'root A', name: 'Root A' };
 
+/**
+ * 一覧のページ切り替えと選択を検証するため連番付きファイルを生成する。
+ * @param count 生成するファイルの件数
+ * @returns 一覧検証用の連番付きファイル情報
+ */
 function makeFiles(count) {
   return Array.from({ length: count }, (_, index) => {
     const name = `file-${String(index + 1).padStart(3, '0')}.txt`;
@@ -17,6 +29,10 @@ const button = id => document.getElementById(id);
 const listCalls = () => fetch.mock.calls.filter(([url]) => url.startsWith('./api/list'));
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
+/**
+ * ページ切り替えの操作を実行し、描画の完了をテストから待てるようにする。
+ * @param id 操作対象の要素 ID
+ */
 async function clickPage(id) {
   button(id)?.click();
   await settle();
@@ -70,10 +86,10 @@ describe('ファイル一覧のページ分割', () => {
     await router.pageGen('main');
     await manager.fetchFiles('folder');
     button('file-select-all').click();
-    await clickPage('file-page-next');
+    await clickPage(nextPageId);
     expect(rows()[0].querySelector('[data-file-select]').checked).toBe(true);
-    button('file-delete-selected').click();
-    expect(button('file-delete-selected').disabled).toBe(true);
+    button(deleteSelectedId).click();
+    expect(button(deleteSelectedId).disabled).toBe(true);
     expect(respondToBatch).toHaveBeenCalledTimes(1);
     const [url, options] = respondToBatch.mock.calls[0];
     expect(new URL(url, location.href).searchParams.get('rootPathId')).toBe(root.id);
@@ -88,9 +104,9 @@ describe('ファイル一覧のページ分割', () => {
     await settle();
     expect(listCalls()).toHaveLength(2);
     expect(rows()).toHaveLength(1);
-    expect(button('file-delete-result').textContent).toContain('799件');
-    expect(button('file-delete-result').textContent).toContain(failed.path);
-    expect(button('file-delete-result').textContent).toContain('削除できませんでした');
+    expect(button(deleteResultId).textContent).toContain('799件');
+    expect(button(deleteResultId).textContent).toContain(failed.path);
+    expect(button(deleteResultId).textContent).toContain('削除できませんでした');
   });
 
   it('削除待ちの間にフォルダを移動した場合は移動先の一覧を更新しない', async () => {
@@ -100,14 +116,14 @@ describe('ファイル一覧のページ分割', () => {
     await router.pageGen('main');
     await manager.fetchFiles('old');
     rows()[0].querySelector('[data-file-select]').click();
-    button('file-delete-selected').click();
+    button(deleteSelectedId).click();
     await manager.fetchFiles('new');
     complete({ ok: true, json: async () => ({ deletedCount: 1, failures: [] }) });
     await settle();
     expect(listCalls()).toHaveLength(2);
     expect(manager.uiState.currentPath).toBe('new');
-    expect(button('file-delete-result').textContent).toBe('');
-    expect(button('file-delete-selected').disabled).toBe(true);
+    expect(button(deleteResultId).textContent).toBe('');
+    expect(button(deleteSelectedId).disabled).toBe(true);
   });
 
   it('画面の枠を描画した後、一覧を1回取得して800件を順に8ページで表示する', async () => {
@@ -118,16 +134,16 @@ describe('ファイル一覧のページ分割', () => {
     const table = button('file-table');
     const names = [];
 
-    expect(button('file-page-prev')).toHaveProperty('disabled', true);
+    expect(button(previousPageId)).toHaveProperty('disabled', true);
     for (let page = 1; page <= 8; page++) {
       expect(rows()).toHaveLength(100);
       names.push(...rows().map(row => row.cells[0].textContent.trim().split(/\s+/).at(-1)));
-      await clickPage('file-page-next');
+      await clickPage(nextPageId);
     }
     expect(names).toEqual(files.map(file => file.name));
-    expect(button('file-page-next')).toHaveProperty('disabled', true);
+    expect(button(nextPageId)).toHaveProperty('disabled', true);
     expect(button('file-page-status').textContent).toContain('701–800 / 800件');
-    await clickPage('file-page-prev');
+    await clickPage(previousPageId);
     expect(rows()[0].textContent).toContain('file-601.txt');
     expect(button('file-table')).toBe(table);
     expect(location.hash).toBe(hash);
@@ -137,13 +153,13 @@ describe('ファイル一覧のページ分割', () => {
   it('同じフォルダの更新ではページを維持し、件数減少時に最終ページに移る', async () => {
     await router.pageGen('main');
     await manager.fetchFiles('folder');
-    await clickPage('file-page-next');
+    await clickPage(nextPageId);
     await manager.fetchFiles('folder');
     expect(rows()[0].textContent).toContain('file-101.txt');
 
     files = makeFiles(100);
     await manager.fetchFiles('folder');
-    expect(rows()[0].textContent).toContain('file-001.txt');
+    expect(rows()[0].textContent).toContain(firstFileName);
     expect(button('file-pagination')).toHaveProperty('hidden', true);
 
     files = [];
@@ -159,7 +175,7 @@ describe('ファイル一覧のページ分割', () => {
     permissions = { canDelete: false };
     await router.pageGen('main');
     await manager.fetchFiles('folder');
-    await clickPage('file-page-next');
+    await clickPage(nextPageId);
 
     const row = rows()[0];
     const download = new URL(row.querySelector('a').href);
@@ -171,12 +187,12 @@ describe('ファイル一覧のページ分割', () => {
     row.querySelector('[data-action="open"]').click();
     await settle();
     expect(changeDir).toHaveBeenCalledWith(target.path);
-    expect(rows()[0].textContent).toContain('file-001.txt');
+    expect(rows()[0].textContent).toContain(firstFileName);
 
-    await clickPage('file-page-next');
+    await clickPage(nextPageId);
     manager.uiState.selectedRootPath = { id: 'other', name: 'Other' };
     await manager.fetchFiles(target.path);
-    expect(rows()[0].textContent).toContain('file-001.txt');
+    expect(rows()[0].textContent).toContain(firstFileName);
   });
 
   it('遅れて返った取得結果で新しいフォルダの一覧を上書きしない', async () => {
@@ -199,15 +215,15 @@ describe('ファイル一覧のページ分割', () => {
     const alert = jest.spyOn(window, 'alert').mockImplementation(() => {});
     await router.pageGen('main');
     await manager.fetchFiles();
-    await clickPage('file-page-next');
+    await clickPage(nextPageId);
 
     rows()[0].querySelector('[data-action="rename"]').click();
-    document.querySelector('.rename-input').value = 'file-001.txt';
+    document.querySelector('.rename-input').value = firstFileName;
     rows()[0].querySelector('[title="確定"]').click();
     expect(alert).toHaveBeenCalledWith('同名のファイルが既に存在します');
     expect(fetch.mock.calls.some(([url]) => url === './api/rename')).toBe(false);
 
-    await clickPage('file-page-prev');
+    await clickPage(previousPageId);
     expect(document.querySelector('.rename-input')).toBeNull();
   });
 });

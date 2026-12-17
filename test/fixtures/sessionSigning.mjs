@@ -1,23 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { Server } from 'node:http';
+import { loadAppWithoutListening } from './loadAppWithoutListening.mjs';
 import session from 'express-session';
 import request from 'supertest';
 
 const previousCookie = readFileSync(0, 'utf8');
 console.log = console.error;
 
-let app;
-const listen = Server.prototype.listen;
-Server.prototype.listen = function () {
-  app = this.listeners('request')[0];
-  return this;
-};
-try {
-  await import('../../src/backend/index.js');
-} finally {
-  Server.prototype.listen = listen;
-}
+const app = await loadAppWithoutListening();
 
 // 署名が有効な Cookie だけがセッションストアの検索に進む。
 let sessionLookups = 0;

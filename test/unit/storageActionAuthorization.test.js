@@ -5,14 +5,16 @@ import fs from 'fs/promises';
 import os from 'os';
 import path from 'path';
 import request from 'supertest';
-import deleteRouter from '../../src/backend/routes/delete.js';
-import downloadRouter from '../../src/backend/routes/download.js';
 import { authorizationConfig, initializeAuthorization } from '../../src/backend/services/authorizationService.js';
-import { deleteFile, deleteFiles } from '../../src/backend/services/deleteService.js';
-import { downloadFile, downloadFolderZip } from '../../src/backend/services/downloadService.js';
 
-jest.mock('../../src/backend/services/deleteService.js');
-jest.mock('../../src/backend/services/downloadService.js');
+const deleteFile = jest.fn();
+const deleteFiles = jest.fn();
+const downloadFile = jest.fn();
+const downloadFolderZip = jest.fn();
+jest.unstable_mockModule('../../src/backend/services/deleteService.js', () => ({ deleteFile, deleteFiles }));
+jest.unstable_mockModule('../../src/backend/services/downloadService.js', () => ({ downloadFile, downloadFolderZip }));
+const { default: deleteRouter } = await import('../../src/backend/routes/delete.js');
+const { default: downloadRouter } = await import('../../src/backend/routes/download.js');
 
 const email = 'storage-user@example.test';
 const operations = [
@@ -75,6 +77,11 @@ beforeEach(() => {
   }
 });
 
+/**
+ * 既定および対象保存領域のテスト権限を設定し、操作の許可範囲を切り替える。
+ * @param defaultPermission 既定の保存領域の権限
+ * @param targetPermission 操作対象の保存領域の権限
+ */
 function setPermissions(defaultPermission, targetPermission) {
   authorizationConfig.authorization.rules[0].rootPathPermissions = {
     default: defaultPermission,

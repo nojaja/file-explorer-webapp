@@ -7,7 +7,11 @@ import checkDiskSpace from 'check-disk-space';
  */
 export async function getDiskSpace(path) {
   try {
-    const info = await checkDiskSpace(path);
+    // パッケージの宣言は CommonJS 用で、ESM の既定値は関数として公開される。
+    const readSpace = /** @type {(directory: string) => Promise<{ size: number, free: number }>} */ (
+      /** @type {unknown} */ (checkDiskSpace)
+    );
+    const info = await readSpace(path);
     // info: { diskPath, free, size }
     const total = info.size;
     const free = info.free;

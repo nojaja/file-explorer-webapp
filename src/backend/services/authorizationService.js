@@ -1,6 +1,6 @@
 // 認可管理サービス - emailベースの権限制御（複数ROOT_PATH対応）
-import fs from 'fs';
-import path from 'path';
+import fs from 'node:fs';
+import path from 'node:path';
 import { getDiskSpace } from '../util/diskSpace.js';
 
 export let authorizationConfig = null;
@@ -9,88 +9,88 @@ export let authorizationConfig = null;
  * 認可設定を初期化・読み込み
  */
 export function initializeAuthorization() {
-    try {
-        const configPath = path.resolve(global.config.authorizationConfigPath);
-        if (fs.existsSync(configPath)) {
-            const configData = fs.readFileSync(configPath, 'utf8');
-            authorizationConfig = JSON.parse(configData);
-            console.log('[AuthorizationService] 認可設定読み込み完了');
-            console.log('[AuthorizationService] ルール数:', authorizationConfig.authorization.rules.length);
-            console.log('[AuthorizationService] ROOT_PATH数:', authorizationConfig.rootPaths?.length || 0);
-        } else {
-            console.warn('[AuthorizationService] 認可設定ファイルが見つかりません:', configPath);
-            // デフォルト設定を作成
-            createDefaultConfig();
-        }
-    } catch (error) {
-        console.error('[AuthorizationService] 認可設定読み込みエラー:', error);
-        createDefaultConfig();
+  try {
+    const configPath = path.resolve(global.config.authorizationConfigPath);
+    if (fs.existsSync(configPath)) {
+      const configData = fs.readFileSync(configPath, 'utf8');
+      authorizationConfig = JSON.parse(configData);
+      console.log('[AuthorizationService] 認可設定読み込み完了');
+      console.log('[AuthorizationService] ルール数:', authorizationConfig.authorization.rules.length);
+      console.log('[AuthorizationService] ROOT_PATH数:', authorizationConfig.rootPaths?.length || 0);
+    } else {
+      console.warn('[AuthorizationService] 認可設定ファイルが見つかりません:', configPath);
+      // デフォルト設定を作成
+      createDefaultConfig();
     }
+  } catch (error) {
+    console.error('[AuthorizationService] 認可設定読み込みエラー:', error);
+    createDefaultConfig();
+  }
 }
 
 /**
  * デフォルト認可設定を作成
  */
 function createDefaultConfig() {
-    authorizationConfig = {
-        rootPaths: [
-            {
-                id: "main",
-                name: "メインデータ",
-                path: "./data",
-                description: "メインのデータディレクトリ",
-                isDefault: true
-            }
-        ],
-        authorization: {
-            rules: [
-                {
-                    email: "admin@example.com",
-                    rootPathPermissions: {
-                        "main": "full"
-                    },
-                    description: "システム管理者"
-                },
-                {
-                    email: "testuser@example.com",
-                    rootPathPermissions: {
-                        "main": "full"
-                    },
-                    description: "テストユーザー"
-                }
-            ],
-            defaultPermission: "denied",
-            permissions: {
-                full: {
-                    description: "フルアクセス",
-                    canView: true,
-                    canDownload: true,
-                                        canUpload: true,
-                    canDelete: true
-                },
-                readonly: {
-                    description: "削除不可",
-                    canView: true,
-                    canDownload: true,
-                    canUpload: true,
-                    canDelete: false
-                },
-                denied: {
-                    description: "アクセス不可",
-                    canView: false,
-                    canDownload: false,
-                    canUpload: false,
-                    canDelete: false
-                }
-            }
+  authorizationConfig = {
+    rootPaths: [
+      {
+        id: 'main',
+        name: 'メインデータ',
+        path: './data',
+        description: 'メインのデータディレクトリ',
+        isDefault: true,
+      },
+    ],
+    authorization: {
+      rules: [
+        {
+          email: 'admin@example.com',
+          rootPathPermissions: {
+            main: 'full',
+          },
+          description: 'システム管理者',
         },
-        metadata: {
-            version: "2.0.0",
-            lastUpdated: new Date().toISOString(),
-            description: "ファイルエクスプローラーWebアプリケーション認可設定 - 複数ROOT_PATH対応版"
-        }
-    };
-    console.log('[AuthorizationService] デフォルト認可設定を使用');
+        {
+          email: 'testuser@example.com',
+          rootPathPermissions: {
+            main: 'full',
+          },
+          description: 'テストユーザー',
+        },
+      ],
+      defaultPermission: 'denied',
+      permissions: {
+        full: {
+          description: 'フルアクセス',
+          canView: true,
+          canDownload: true,
+          canUpload: true,
+          canDelete: true,
+        },
+        readonly: {
+          description: '削除不可',
+          canView: true,
+          canDownload: true,
+          canUpload: true,
+          canDelete: false,
+        },
+        denied: {
+          description: 'アクセス不可',
+          canView: false,
+          canDownload: false,
+          canUpload: false,
+          canDelete: false,
+        },
+      },
+    },
+    metadata: {
+      version: '2.0.0',
+      lastUpdated: new Date().toISOString(),
+      description: 'ファイルエクスプローラーWebアプリケーション認可設定 - 複数ROOT_PATH対応版',
+    },
+  };
+  console.log('[AuthorizationService] デフォルト認可設定を使用');
 }
 
 /**
@@ -98,11 +98,11 @@ function createDefaultConfig() {
  * @returns {Array} - ROOT_PATH一覧
  */
 export function getRootPaths() {
-    if (!authorizationConfig) {
-        initializeAuthorization();
-    }
-    
-    return authorizationConfig.rootPaths || [];
+  if (!authorizationConfig) {
+    initializeAuthorization();
+  }
+
+  return authorizationConfig.rootPaths || [];
 }
 
 /**
@@ -110,8 +110,8 @@ export function getRootPaths() {
  * @returns {Object|null} - デフォルトROOT_PATHオブジェクト
  */
 export function getDefaultRootPath() {
-    const rootPaths = getRootPaths();
-    return rootPaths.find(rp => rp.isDefault) || rootPaths[0] || null;
+  const rootPaths = getRootPaths();
+  return rootPaths.find((rp) => rp.isDefault) || rootPaths[0] || null;
 }
 
 /**
@@ -120,9 +120,9 @@ export function getDefaultRootPath() {
  * @returns {string|null} - 実際のパス
  */
 export function getRootPathById(rootPathId) {
-    const rootPaths = getRootPaths();
-    const rootPath = rootPaths.find(rp => rp.id === rootPathId);
-    return rootPath ? rootPath.path : null;
+  const rootPaths = getRootPaths();
+  const rootPath = rootPaths.find((rp) => rp.id === rootPathId);
+  return rootPath ? rootPath.path : null;
 }
 
 /**
@@ -131,26 +131,28 @@ export function getRootPathById(rootPathId) {
  * @returns {Promise<Array>} - アクセス可能なROOT_PATH一覧（各rootPathにdiskSpace情報を付与）
  */
 export async function getUserAccessibleRootPaths(email) {
-    const rootPaths = getRootPaths();
-    const userRule = getUserRule(email);
-    if (!userRule || !userRule.rootPathPermissions) {
-        return [];
-    }
-    // 各rootPathのディスク容量情報を取得
-    const results = await Promise.all(
-        rootPaths.filter(rp => {
-            const permission = userRule.rootPathPermissions[rp.id];
-            return permission && permission !== 'denied';
-        }).map(async rp => {
-            const diskSpace = await getDiskSpace(rp.path);
-            return {
-                ...rp,
-                permission: userRule.rootPathPermissions[rp.id],
-                diskSpace
-            };
-        })
-    );
-    return results;
+  const rootPaths = getRootPaths();
+  const userRule = getUserRule(email);
+  if (!userRule || !userRule.rootPathPermissions) {
+    return [];
+  }
+  // 各rootPathのディスク容量情報を取得
+  const results = await Promise.all(
+    rootPaths
+      .filter((rp) => {
+        const permission = userRule.rootPathPermissions[rp.id];
+        return permission && permission !== 'denied';
+      })
+      .map(async (rp) => {
+        const diskSpace = await getDiskSpace(rp.path);
+        return {
+          ...rp,
+          permission: userRule.rootPathPermissions[rp.id],
+          diskSpace,
+        };
+      }),
+  );
+  return results;
 }
 
 /**
@@ -159,14 +161,12 @@ export async function getUserAccessibleRootPaths(email) {
  * @returns {Object|null} - 権限ルール
  */
 function getUserRule(email) {
-    if (!authorizationConfig) {
-        initializeAuthorization();
-    }
-    
-    const normalizedEmail = email.toLowerCase();
-    return authorizationConfig.authorization.rules.find(r => 
-        r.email.toLowerCase() === normalizedEmail
-    );
+  if (!authorizationConfig) {
+    initializeAuthorization();
+  }
+
+  const normalizedEmail = email.toLowerCase();
+  return authorizationConfig.authorization.rules.find((r) => r.email.toLowerCase() === normalizedEmail);
 }
 
 /**
@@ -175,14 +175,14 @@ function getUserRule(email) {
  * @param {string} rootPathId - ROOT_PATH ID
  * @returns {string} - 権限レベル (full/readonly/denied)
  */
-export function getUserPermissionLevel(email, rootPathId) {
-    const rule = getUserRule(email);
-    
-    if (!rule || !rule.rootPathPermissions) {
-        return authorizationConfig.authorization.defaultPermission;
-    }
-    
-    return rule.rootPathPermissions[rootPathId] || authorizationConfig.authorization.defaultPermission;
+export function getUserPermissionLevel(email, rootPathId = null) {
+  const rule = getUserRule(email);
+
+  if (!rule || !rule.rootPathPermissions) {
+    return authorizationConfig.authorization.defaultPermission;
+  }
+
+  return rule.rootPathPermissions[rootPathId] || authorizationConfig.authorization.defaultPermission;
 }
 
 /**
@@ -192,33 +192,33 @@ export function getUserPermissionLevel(email, rootPathId) {
  * @returns {Object} - 権限詳細オブジェクト
  */
 export function getUserPermissions(email, rootPathId = null) {
-    // 後方互換性: rootPathIdが指定されていない場合はデフォルトROOT_PATHを使用
-    if (!rootPathId) {
-        const defaultRootPath = getDefaultRootPath();
-        rootPathId = defaultRootPath ? defaultRootPath.id : null;
-    }
-    
-    if (!rootPathId) {
-        return {
-            level: 'denied',
-            canView: false,
-            canDownload: false,
-            canUpload: false,
-            canDelete: false,
-            canRename: false
-        };
-    }
-    
-    const permissionLevel = getUserPermissionLevel(email, rootPathId);
-    const permissions = authorizationConfig.authorization.permissions[permissionLevel];
-    const { canRename = permissionLevel === 'full' } = permissions ?? {};
-    
+  // 後方互換性: rootPathIdが指定されていない場合はデフォルトROOT_PATHを使用
+  if (!rootPathId) {
+    const defaultRootPath = getDefaultRootPath();
+    rootPathId = defaultRootPath ? defaultRootPath.id : null;
+  }
+
+  if (!rootPathId) {
     return {
-        level: permissionLevel,
-        rootPathId: rootPathId,
-        ...permissions,
-        canRename: permissions?.canView === true && canRename === true
+      level: 'denied',
+      canView: false,
+      canDownload: false,
+      canUpload: false,
+      canDelete: false,
+      canRename: false,
     };
+  }
+
+  const permissionLevel = getUserPermissionLevel(email, rootPathId);
+  const permissions = authorizationConfig.authorization.permissions[permissionLevel];
+  const { canRename = permissionLevel === 'full' } = permissions ?? {};
+
+  return {
+    level: permissionLevel,
+    rootPathId: rootPathId,
+    ...permissions,
+    canRename: permissions?.canView === true && canRename === true,
+  };
 }
 
 /**
@@ -229,23 +229,23 @@ export function getUserPermissions(email, rootPathId = null) {
  * @returns {boolean} - 実行可能かどうか
  */
 export function canUserPerformAction(email, action, rootPathId = null) {
-    const permissions = getUserPermissions(email, rootPathId);
-    
-    switch (action) {
-        case 'view':
-            return permissions.canView;
-        case 'download':
-            return permissions.canDownload;
-        case 'upload':
-            return permissions.canUpload;
-        case 'delete':
-            return permissions.canDelete;
-        case 'rename':
-            return permissions.canRename;
-        default:
-            console.warn(`[AuthorizationService] 未知の操作: ${action}`);
-            return false;
-    }
+  const permissions = getUserPermissions(email, rootPathId);
+
+  switch (action) {
+    case 'view':
+      return permissions.canView;
+    case 'download':
+      return permissions.canDownload;
+    case 'upload':
+      return permissions.canUpload;
+    case 'delete':
+      return permissions.canDelete;
+    case 'rename':
+      return permissions.canRename;
+    default:
+      console.warn(`[AuthorizationService] 未知の操作: ${action}`);
+      return false;
+  }
 }
 
 /**
@@ -255,8 +255,8 @@ export function canUserPerformAction(email, action, rootPathId = null) {
  * @returns {boolean} - アクセス可能かどうか
  */
 export function canUserAccess(email, rootPathId = null) {
-    const permissions = getUserPermissions(email, rootPathId);
-    return permissions.canView; // ファイル一覧を見ることができるかどうか
+  const permissions = getUserPermissions(email, rootPathId);
+  return permissions.canView; // ファイル一覧を見ることができるかどうか
 }
 
 /**
@@ -271,34 +271,34 @@ export function canUserAccess(email, rootPathId = null) {
  * @param {string} description - 説明
  */
 export function setUserRootPathPermission(email, rootPathId, permission, description = '') {
-    if (!authorizationConfig) {
-        initializeAuthorization();
-    }
-    
-    const normalizedEmail = email.toLowerCase();
-    let rule = getUserRule(normalizedEmail);
-    
-    if (!rule) {
-        rule = {
-            email: normalizedEmail,
-            rootPathPermissions: {},
-            description: description || `${email}の権限設定`
-        };
-        authorizationConfig.authorization.rules.push(rule);
-    }
-    
-    if (!rule.rootPathPermissions) {
-        rule.rootPathPermissions = {};
-    }
-    
-    rule.rootPathPermissions[rootPathId] = permission;
-    
-    if (description) {
-        rule.description = description;
-    }
-    
-    console.log(`[AuthorizationService] 権限設定: ${email} の ${rootPathId} -> ${permission}`);
-    saveConfig();
+  if (!authorizationConfig) {
+    initializeAuthorization();
+  }
+
+  const normalizedEmail = email.toLowerCase();
+  let rule = getUserRule(normalizedEmail);
+
+  if (!rule) {
+    rule = {
+      email: normalizedEmail,
+      rootPathPermissions: {},
+      description: description || `${email}の権限設定`,
+    };
+    authorizationConfig.authorization.rules.push(rule);
+  }
+
+  if (!rule.rootPathPermissions) {
+    rule.rootPathPermissions = {};
+  }
+
+  rule.rootPathPermissions[rootPathId] = permission;
+
+  if (description) {
+    rule.description = description;
+  }
+
+  console.log(`[AuthorizationService] 権限設定: ${email} の ${rootPathId} -> ${permission}`);
+  saveConfig();
 }
 
 /**
@@ -308,10 +308,10 @@ export function setUserRootPathPermission(email, rootPathId, permission, descrip
  * @param {string} description - 説明
  */
 export function setUserPermission(email, permission, description = '') {
-    const defaultRootPath = getDefaultRootPath();
-    if (defaultRootPath) {
-        setUserRootPathPermission(email, defaultRootPath.id, permission, description);
-    }
+  const defaultRootPath = getDefaultRootPath();
+  if (defaultRootPath) {
+    setUserRootPathPermission(email, defaultRootPath.id, permission, description);
+  }
 }
 
 /**
@@ -319,20 +319,20 @@ export function setUserPermission(email, permission, description = '') {
  * @param {string} email - ユーザーのメールアドレス
  */
 export function removeUserPermission(email) {
-    if (!authorizationConfig) {
-        initializeAuthorization();
-    }
-    
-    const normalizedEmail = email.toLowerCase();
-    const originalLength = authorizationConfig.authorization.rules.length;
-    authorizationConfig.authorization.rules = authorizationConfig.authorization.rules.filter(r => 
-        r.email.toLowerCase() !== normalizedEmail
-    );
-    
-    if (authorizationConfig.authorization.rules.length < originalLength) {
-        console.log(`[AuthorizationService] 権限削除: ${email}`);
-        saveConfig();
-    }
+  if (!authorizationConfig) {
+    initializeAuthorization();
+  }
+
+  const normalizedEmail = email.toLowerCase();
+  const originalLength = authorizationConfig.authorization.rules.length;
+  authorizationConfig.authorization.rules = authorizationConfig.authorization.rules.filter(
+    (r) => r.email.toLowerCase() !== normalizedEmail,
+  );
+
+  if (authorizationConfig.authorization.rules.length < originalLength) {
+    console.log(`[AuthorizationService] 権限削除: ${email}`);
+    saveConfig();
+  }
 }
 
 /**
@@ -340,35 +340,35 @@ export function removeUserPermission(email) {
  * @returns {Array} - 権限ルール一覧
  */
 export function getAllPermissions() {
-    if (!authorizationConfig) {
-        initializeAuthorization();
-    }
-    
-    return authorizationConfig.authorization.rules;
+  if (!authorizationConfig) {
+    initializeAuthorization();
+  }
+
+  return authorizationConfig.authorization.rules;
 }
 
 /**
  * 設定をファイルに保存
  */
 function saveConfig() {
-    try {
-        const configPath = path.resolve(global.config.authorizationConfigPath);
-        // data ディレクトリが存在しない場合は作成
-        const dataDir = path.dirname(configPath);
-        if (!fs.existsSync(dataDir)) {
-            fs.mkdirSync(dataDir, { recursive: true });
-        }
-        
-        authorizationConfig.metadata = {
-            ...authorizationConfig.metadata,
-            lastUpdated: new Date().toISOString()
-        };
-        
-        fs.writeFileSync(configPath, JSON.stringify(authorizationConfig, null, 2), 'utf8');
-        console.log('[AuthorizationService] 認可設定保存完了');
-    } catch (error) {
-        console.error('[AuthorizationService] 設定保存エラー:', error);
+  try {
+    const configPath = path.resolve(global.config.authorizationConfigPath);
+    // data ディレクトリが存在しない場合は作成
+    const dataDir = path.dirname(configPath);
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
     }
+
+    authorizationConfig.metadata = {
+      ...authorizationConfig.metadata,
+      lastUpdated: new Date().toISOString(),
+    };
+
+    fs.writeFileSync(configPath, JSON.stringify(authorizationConfig, null, 2), 'utf8');
+    console.log('[AuthorizationService] 認可設定保存完了');
+  } catch (error) {
+    console.error('[AuthorizationService] 設定保存エラー:', error);
+  }
 }
 
 // --- Functional Domain Modeling 型定義 ---
@@ -384,17 +384,22 @@ function saveConfig() {
  */
 /**
  * 成功/失敗を表すResult型
+ * @param email 利用者のメールアドレス
+ * @param rootPathId 保存領域 ID
  * @template T
  * @typedef {{ ok: true, value: T } | { ok: false, error: Error }} Result
+ * @returns 利用者に適用する保存領域の権限
  */
 // --- 純粋関数: 認可判定 ---
 function _getUserPermission(email, rootPathId) {
   if (!authorizationConfig) return { ok: false, error: new Error('認可設定未ロード') };
-  const rule = authorizationConfig.authorization.rules.find(r => r.email === email);
+  const rule = authorizationConfig.authorization.rules.find((r) => r.email === email);
   if (!rule) return { ok: true, value: authorizationConfig.authorization.defaultPermission };
-  return { ok: true, value: rule.rootPathPermissions[rootPathId] || authorizationConfig.authorization.defaultPermission };
+  return {
+    ok: true,
+    value: rule.rootPathPermissions[rootPathId] || authorizationConfig.authorization.defaultPermission,
+  };
 }
 
 // テストや内部利用向けにエクスポート（lint対策）
 export { _getUserPermission as getUserPermissionInternal };
-

@@ -2,26 +2,34 @@ import { randomUUID } from 'node:crypto';
 
 const requestIds = new WeakMap();
 const providers = new Set(['gitlab', 'hydra', 'github', 'none']);
-const secretFields = new Map(Object.entries({
-  accesstoken: 'access_token',
-  refreshtoken: 'refresh_token',
-  idtoken: 'id_token',
-  token: 'token',
-  authorization: 'authorization',
-  cookie: 'cookie',
-  setcookie: 'set_cookie',
-  sessionid: 'session_id',
-  clientsecret: 'client_secret',
-  gitlabclientsecret: 'client_secret',
-  hydraclientsecret: 'client_secret',
-  githubclientsecret: 'client_secret',
-  code: 'code',
-  state: 'state',
-  oauth2states: 'state',
-  loginchallenge: 'login_challenge',
-  consentchallenge: 'consent_challenge'
-}));
+const secretFields = new Map(
+  Object.entries({
+    accesstoken: 'access_token',
+    refreshtoken: 'refresh_token',
+    idtoken: 'id_token',
+    token: 'token',
+    authorization: 'authorization',
+    cookie: 'cookie',
+    setcookie: 'set_cookie',
+    sessionid: 'session_id',
+    clientsecret: 'client_secret',
+    gitlabclientsecret: 'client_secret',
+    hydraclientsecret: 'client_secret',
+    githubclientsecret: 'client_secret',
+    code: 'code',
+    state: 'state',
+    oauth2states: 'state',
+    loginchallenge: 'login_challenge',
+    consentchallenge: 'consent_challenge',
+  }),
+);
 
+/**
+ * 要求と応答に同じ識別子を付けて、ログをリクエスト単位で追跡できるようにする。
+ * @param req HTTP リクエスト
+ * @param res HTTP 応答
+ * @param next 後続の Express ハンドラー
+ */
 export function assignRequestId(req, res, next) {
   const requestId = randomUUID();
   requestIds.set(req, requestId);
@@ -29,6 +37,11 @@ export function assignRequestId(req, res, next) {
   next();
 }
 
+/**
+ * 秘密情報のキーだけを使用し、認証ログに値を載せない。
+ * @param secrets ログ出力前にマスクする値
+ * @returns キーごとの秘匿表示を格納したレコード
+ */
 function maskSecrets(secrets) {
   const masked = {};
   for (const [name, value] of Object.entries(secrets ?? {})) {
@@ -38,10 +51,21 @@ function maskSecrets(secrets) {
   return masked;
 }
 
+/**
+ * ログの状態コードが HTTP の範囲にあることを確認する。
+ * @param status HTTP 状態コード
+ * @returns HTTP 状態コードとして記録できるかどうか
+ */
 function isHttpStatus(status) {
   return Number.isInteger(status) && status >= 100 && status <= 599;
 }
 
+/**
+ * OAuth ログの共通項目を組み立て、プロバイダー間で出力形式を揃える。
+ * @param event 処理対象のイベント
+ * @param {{req?: {id?: string}, provider?: string, status?: number}} context ログレコードの参照情報
+ * @returns 認証ログの共通項目を持つレコード
+ */
 function createRecord(event, { req, provider, status }) {
   const record = { event };
   const requestId = requestIds.get(req);
@@ -51,6 +75,11 @@ function createRecord(event, { req, provider, status }) {
   return record;
 }
 
+/**
+ * エラーの種類だけをログに含めるための分類を返す。
+ * @param error 失敗理由
+ * @returns ログ用に分類したエラーの種類
+ */
 function classifyError(error) {
   if (error?.type === 'entity.parse.failed') return 'invalid_request_body';
   if (error instanceof SyntaxError) return 'invalid_json';
@@ -58,6 +87,12 @@ function classifyError(error) {
 }
 
 // Project only the supported fields onto the record before serialization.
+/**
+ * ログの項目を抽出し、秘匿値を含まない JSON に変換する。
+ * @param event 処理対象のイベント
+ * @param fields フォームの項目またはログに渡す追加情報
+ * @returns 構造化した認証ログの JSON 文字列
+ */
 function serialize(event, fields = {}) {
   const { req, provider, status, count, secrets, error } = fields;
   const record = createRecord(event, { req, provider, status: status ?? error?.status });
@@ -75,5 +110,5 @@ export const logger = {
   },
   error(event, fields) {
     console.error(serialize(event, fields));
-  }
+  },
 };

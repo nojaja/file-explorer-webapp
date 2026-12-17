@@ -1,15 +1,19 @@
 
 import { jest } from '@jest/globals';
+
+const callbackUrl = 'http://localhost/callback';
+const gitlabHost = 'gitlab.example.com';
+const networkErrorMessage = 'network error';
 jest.unstable_mockModule('../../src/backend/authProviderConfig.js', () => ({
   getAuthProviderConfig: async () => ({
     GITLAB_TOKEN_URL_INTERNAL: 'https://gitlab.example.com/oauth/token',
     GITLAB_USERINFO_URL_INTERNAL: 'https://gitlab.example.com/api/v4/user',
     client_id: 'test_client_id',
     client_secret: 'test_client_secret',
-    redirect_uri: 'http://localhost/callback',
+    redirect_uri: callbackUrl,
     clientId: 'test_client_id',
     clientSecret: 'test_client_secret',
-    callbackUrl: 'http://localhost/callback',
+    callbackUrl,
     enabled: true
   })
 }));
@@ -46,7 +50,6 @@ describe('gitlabTokenHelper', () => {
     const code = 'test_code';
     const clientId = 'test_client_id';
     const clientSecret = 'test_client_secret';
-    const callbackUrl = 'http://localhost/callback';
 
     it('正常系: トークン取得成功', async () => {
       const mockToken = { access_token: 'abc', token_type: 'Bearer' };
@@ -54,7 +57,7 @@ describe('gitlabTokenHelper', () => {
         ok: true,
         json: async () => mockToken
       });
-      const dummyReq = { headers: { host: 'gitlab.example.com' } };
+      const dummyReq = { headers: { host: gitlabHost } };
   const result = await getGitLabToken({ code, clientId, clientSecret, callbackUrl, req: dummyReq });
       expect(result).toEqual(mockToken);
       expect(mockFetch).toHaveBeenCalledWith(GITLAB_TOKEN_URL_INTERNAL, expect.objectContaining({ method: 'POST' }));
@@ -66,14 +69,14 @@ describe('gitlabTokenHelper', () => {
         status: 400,
         text: async () => 'Bad Request'
       });
-      const dummyReq = { headers: { host: 'gitlab.example.com' } };
+      const dummyReq = { headers: { host: gitlabHost } };
   await expect(getGitLabToken({ code, clientId, clientSecret, callbackUrl, req: dummyReq })).rejects.toThrow(/トークン取得失敗/);
     });
 
     it('異常系: fetch例外', async () => {
-      mockFetch.mockRejectedValueOnce(new Error('network error'));
-      const dummyReq = { headers: { host: 'gitlab.example.com' } };
-  await expect(getGitLabToken({ code, clientId, clientSecret, callbackUrl, req: dummyReq })).rejects.toThrow('network error');
+      mockFetch.mockRejectedValueOnce(new Error(networkErrorMessage));
+      const dummyReq = { headers: { host: gitlabHost } };
+  await expect(getGitLabToken({ code, clientId, clientSecret, callbackUrl, req: dummyReq })).rejects.toThrow(networkErrorMessage);
     });
   });
 
@@ -86,7 +89,7 @@ describe('gitlabTokenHelper', () => {
         ok: true,
         json: async () => mockUser
       });
-      const dummyReq = { headers: { host: 'gitlab.example.com' } };
+      const dummyReq = { headers: { host: gitlabHost } };
       const result = await getGitLabUserInfo(dummyReq, accessToken);
       expect(result).toEqual(mockUser);
       expect(mockFetch).toHaveBeenCalledWith(GITLAB_USERINFO_URL_INTERNAL, expect.objectContaining({ headers: expect.any(Object) }));
@@ -98,14 +101,14 @@ describe('gitlabTokenHelper', () => {
         status: 401,
         text: async () => 'Unauthorized'
       });
-      const dummyReq = { headers: { host: 'gitlab.example.com' } };
+      const dummyReq = { headers: { host: gitlabHost } };
       await expect(getGitLabUserInfo(dummyReq, accessToken)).rejects.toThrow(/ユーザー情報取得失敗/);
     });
 
     it('異常系: fetch例外', async () => {
-      mockFetch.mockRejectedValueOnce(new Error('network error'));
-      const dummyReq = { headers: { host: 'gitlab.example.com' } };
-      await expect(getGitLabUserInfo(dummyReq, accessToken)).rejects.toThrow('network error');
+      mockFetch.mockRejectedValueOnce(new Error(networkErrorMessage));
+      const dummyReq = { headers: { host: gitlabHost } };
+      await expect(getGitLabUserInfo(dummyReq, accessToken)).rejects.toThrow(networkErrorMessage);
     });
   });
 });

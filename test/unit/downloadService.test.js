@@ -1,29 +1,27 @@
 /** @jest-environment node */
 import { jest } from '@jest/globals';
 // ダウンロードサービスのユニットテスト
-import * as downloadService from '../../src/backend/services/downloadService.js';
-import { getRootPathById } from '../../src/backend/services/authorizationService.js';
 import fs from 'fs/promises';
-import os from 'os';
 import path from 'path';
 import { Writable } from 'stream';
+import { useStorageFixture } from './storageFixture.js';
 
-jest.mock('../../src/backend/services/authorizationService.js');
+const getRootPathById = jest.fn();
+jest.unstable_mockModule('../../src/backend/services/authorizationService.js', () => ({ getRootPathById }));
+const downloadService = await import('../../src/backend/services/downloadService.js');
 
 describe('downloadService', () => {
   let testDir;
   let req, res;
+  const fixture = useStorageFixture('storage-download-', getRootPathById);
 
   beforeAll(async () => {
-    testDir = await fs.mkdtemp(path.join(os.tmpdir(), 'storage-download-'));
+    testDir = fixture.directory;
     await fs.writeFile(path.join(testDir, 'dl.txt'), 'dl');
-    getRootPathById.mockImplementation(id => id === 'testroot' ? testDir : null);
-  });
-  afterAll(async () => {
-    await fs.rm(testDir, { recursive: true, force: true });
   });
   beforeEach(() => {
     req = { query: { rootPathId: 'testroot', path: 'dl.txt' }, authorizedRootPathId: 'testroot' };
+    /** ダウンロードの応答を模擬し、ヘッダーと書き込まれたデータをテストに公開する。 */
     class MockRes extends Writable {
       constructor() {
         super();
@@ -32,6 +30,12 @@ describe('downloadService', () => {
         this.json = jest.fn();
         this.setHeader = jest.fn();
       }
+      /**
+       * 応答の書き込み内容を保持し、ダウンロード結果の検証に使えるようにする。
+       * @param chunk 書き込まれたデータ
+       * @param encoding 書き込みデータのエンコーディング
+       * @param callback 書き込み完了通知
+       */
       _write(chunk, encoding, callback) {
         this.chunks.push(chunk);
         callback();

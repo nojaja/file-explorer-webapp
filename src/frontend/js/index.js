@@ -1,6 +1,9 @@
-import router from './router.js';
 import { AuthManager } from './auth.js';
 import { FileManager } from './file.js';
+import { exportGlobalFunctions } from './global.js';
+import router from './router.js';
+
+const uploadDragClass = 'dragover-upload';
 
 /**
  * アプリケーションのメインエントリーポイント
@@ -12,36 +15,37 @@ class App {
     this.init();
   }
 
+  /** 認証とファイル一覧を初期化し、URL で指定された画面を起動時に復元する。 */
   async init() {
     try {
       console.log('[App] アプリケーション初期化開始');
-      
+
       // 1. 認証設定の読み込み
       await this.authManager.loadAuthConfig();
-      
+
       // 2. SPAルーティングの開始（メインページ描画）
       await router.pageGen('main');
-      
+
       // 3. 認証状態の更新
       await this.authManager.updateLoginStatus();
-      
+
       // 4. ROOT_PATH情報の取得（認証済みの場合）
       if (this.authManager.isAuthenticated) {
         await this.fileManager.fetchRootPaths();
         await this.restoreInitialFiles();
       }
-      
+
       // 6. UIイベントリスナーの設定
       this.setupEventListeners();
-      
+
       console.log('[App] アプリケーション初期化完了');
-      
     } catch (error) {
       console.error('[App] 初期化エラー:', error);
       await router.handleError(error);
     }
   }
 
+  /** 画面初期化時に URL の保存領域とパスを復元し、該当する一覧を表示する。 */
   async restoreInitialFiles() {
     const { rootPathId, path } = router.getHashRoute();
     if (!rootPathId) {
@@ -69,7 +73,7 @@ class App {
     // ファイルツールバーのボタンイベント
     const parentBtn = document.getElementById('parent-btn');
     const refreshBtn = document.getElementById('refresh-btn');
-    
+
     if (parentBtn) {
       parentBtn.onclick = () => {
         if (!this.fileManager.uiState.currentPath) return;
@@ -80,7 +84,7 @@ class App {
         this.fileManager.changeDir(parentPath);
       };
     }
-    
+
     if (refreshBtn) {
       refreshBtn.onclick = () => this.fileManager.fetchFiles(this.fileManager.uiState.currentPath);
     }
@@ -100,8 +104,8 @@ class App {
     if (uploadBtn && fileInput) {
       uploadBtn.onclick = () => fileInput.click();
     }
-    
-    if (fileInput) {
+
+    if (fileInput instanceof HTMLInputElement) {
       fileInput.onchange = () => {
         if (fileInput.files && fileInput.files.length > 0) {
           this.fileManager.handleUpload(fileInput.files);
@@ -109,23 +113,23 @@ class App {
         }
       };
     }
-    
+
     if (fileTable) {
       fileTable.ondragover = (evt) => {
         evt.preventDefault();
-        fileTable.classList.add('dragover-upload');
+        fileTable.classList.add(uploadDragClass);
       };
-      
+
       fileTable.ondragleave = (evt) => {
         evt.preventDefault();
-        if (!fileTable.contains(evt.relatedTarget)) {
-          fileTable.classList.remove('dragover-upload');
+        if (!(evt.relatedTarget instanceof Node && fileTable.contains(evt.relatedTarget))) {
+          fileTable.classList.remove(uploadDragClass);
         }
       };
-      
+
       fileTable.ondrop = (evt) => {
         evt.preventDefault();
-        fileTable.classList.remove('dragover-upload');
+        fileTable.classList.remove(uploadDragClass);
         if (evt.dataTransfer.files && evt.dataTransfer.files.length > 0) {
           this.fileManager.handleUpload(evt.dataTransfer.files);
         }
@@ -140,5 +144,4 @@ window.addEventListener('DOMContentLoaded', () => {
 });
 
 // グローバル関数の公開（HTMLからの呼び出し用）
-import { exportGlobalFunctions } from './global.js';
 exportGlobalFunctions();

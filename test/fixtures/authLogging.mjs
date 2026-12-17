@@ -2,12 +2,16 @@ import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
 
 import fs from 'node:fs';
-import { Server } from 'node:http';
+import { loadAppWithoutListening } from './loadAppWithoutListening.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { format } from 'node:util';
 import oauth from 'oauth';
 import request from 'supertest';
+
+const authDebugPath = '/audit/auth/debug';
+
+const gitlabTokenPath = '/gitlab/token';
 
 const endpoint = 'https://mock-oauth.example.invalid';
 const clientSecret = 'dummy-client-secret-never-in-a-log';
@@ -25,7 +29,7 @@ const hydraFailure = '/audit/?error=hydra_auth';
 const providerConfig = {
   gitlab: {
     enabled: true, GITLAB_URL: endpoint, GITLAB_URL_INTERNAL: endpoint,
-    GITLAB_TOKEN_URL_INTERNAL: endpoint + '/gitlab/token',
+    GITLAB_TOKEN_URL_INTERNAL: endpoint + gitlabTokenPath,
     GITLAB_USERINFO_URL_INTERNAL: endpoint + '/gitlab/userinfo',
     GITLAB_CLIENT_ID: credentials.clientId, GITLAB_CLIENT_SECRET: credentials.clientSecret,
     GITLAB_CALLBACK_URL: credentials.callbackUrl
@@ -71,16 +75,7 @@ before(async () => {
   const levels = ['log', 'warn', 'error'];
   originalOutput = Object.fromEntries(levels.map(level => [level, console[level]]));
   for (const level of levels) console[level] = (...args) => logs.push(format(...args));
-  const listen = Server.prototype.listen;
-  Server.prototype.listen = function () {
-    app = this.listeners('request')[0];
-    return this;
-  };
-  try {
-    await import('../../src/backend/index.js');
-  } finally {
-    Server.prototype.listen = listen;
-  }
+  app = await loadAppWithoutListening();
   startupLogs = [...logs];
   const { authorizationConfig } = await import('../../src/backend/services/authorizationService.js');
   authorizationConfig.authorization.defaultPermission = 'full';
@@ -113,6 +108,11 @@ after(() => {
   if (dir) fs.rmSync(dir, { recursive: true, force: true });
 });
 
+/**
+ * 収集した認証ログにテスト用の秘匿値が含まれていないことを確認する。
+ * @param lines 収集したログ行
+ * @param values ログに含めてはいけない値の一覧
+ */
 function expectSecretsAbsent(lines, values) {
   const output = lines.join('\n');
   for (const value of values) {
@@ -122,10 +122,21 @@ function expectSecretsAbsent(lines, values) {
   }
 }
 
+/**
+ * 保存した認証セッションで GitLab 用のアプリルートにアクセスする。
+ * @param agent セッションを保持する Supertest エージェント
+ * @param route テスト対象のアプリルート
+ * @returns GitLab の認証用ルートに送る Supertest リクエスト
+ */
 function requestGitLab(agent, route) {
   return agent.get(route).set('Host', new URL(credentials.callbackUrl).host);
 }
 
+/**
+ * GitLab の認証開始応答からコールバックに必要なテスト情報を取得する。
+ * @param agent セッションを保持する Supertest エージェント
+ * @returns GitLab 認証のコールバックに渡す state
+ */
 async function startGitLab(agent) {
   const start = await requestGitLab(agent, gitlabStart).expect(302);
   const authorization = new URL(start.headers.location);
@@ -147,7 +158,7 @@ test('GitLab rejects missing or malformed state before exchanging a code', async
     const response = await requestGitLab(agent, gitlabCallback).query({ code, state });
     assert.equal(fetchCalls.length, 0, 'invalid state must not reach GitLab');
     assert.equal(response.status, 400);
-    const debug = await agent.get('/audit/auth/debug').expect(200);
+    const debug = await agent.get(authDebugPath).expect(200);
     assert.equal(debug.body.isAuthenticated, false);
   }
 });
@@ -195,8 +206,8 @@ test('GitLab consumes state once even when callbacks arrive concurrently', async
   ]);
   assert.deepEqual(responses.map(response => response.status).sort(), [302, 400]);
   await requestGitLab(agent, gitlabCallback).query(query).expect(400);
-  assert.equal(fetchCalls.filter(([url]) => url.endsWith('/gitlab/token')).length, 1);
-  const debug = await agent.get('/audit/auth/debug').expect(200);
+  assert.equal(fetchCalls.filter(([url]) => url.endsWith(gitlabTokenPath)).length, 1);
+  const debug = await agent.get(authDebugPath).expect(200);
   assert.equal(debug.body.isAuthenticated, true);
 });
 
@@ -216,13 +227,18 @@ test('GitLab masks credentials and retains a server-generated correlation ID', a
     access_token: '*****', refresh_token: '*****', id_token: '*****'
   });
   assert.match(event.requestId, /^[a-f0-9-]{36}$/);
-  const tokenRequest = fetchCalls.find(([url]) => url.endsWith('/gitlab/token'));
+  const tokenRequest = fetchCalls.find(([url]) => url.endsWith(gitlabTokenPath));
   const tokenBody = JSON.parse(tokenRequest[1].body);
   assert.equal(tokenBody.code, code);
   assert.equal(tokenBody.client_secret, clientSecret);
   assert.equal(tokenBody.redirect_uri, providerConfig.gitlab.GITLAB_CALLBACK_URL);
 });
 
+/**
+ * Hydra の認証開始応答からコールバックに必要なテスト情報を取得する。
+ * @param agent セッションを保持する Supertest エージェント
+ * @returns Hydra 認証のコールバックに渡す state
+ */
 async function startHydra(agent) {
   const start = await agent.get('/audit/auth/hydra').expect(302);
   const authorization = new URL(start.headers.location);
@@ -248,7 +264,7 @@ test('Hydra rejects invalid state before token exchange', async (t) => {
     const agent = request.agent(app);
     await startHydra(agent);
     await agent.get(hydraCallback).query({ code, state: invalidState }).expect(302).expect('Location', hydraFailure);
-    const debug = await agent.get('/audit/auth/debug').expect(200);
+    const debug = await agent.get(authDebugPath).expect(200);
     assert.equal(debug.body.isAuthenticated, false);
   }
   const loginState = await startHydra(request.agent(app));
@@ -275,7 +291,7 @@ test('Hydra consumes state on successful login and keeps credentials out of logs
   await agent.get('/audit/api/rootpaths');
   const status = await agent.get('/audit/auth/status').expect(200);
   assert.equal(status.body.user.email, 'audit@example.invalid');
-  const debug = await agent.get('/audit/auth/debug').expect(200);
+  const debug = await agent.get(authDebugPath).expect(200);
   assert.deepEqual(debug.body, { sessionExists: true, isAuthenticated: true });
   expectSecretsAbsent(logs, [code, loginState, querySecret, ...Object.values(tokens)]);
   assert.ok(!logs.join('\n').includes(login.headers['set-cookie'][0].split(';')[0]));
@@ -290,7 +306,7 @@ test('Hydra token endpoint errors leave the session unauthenticated and redact u
   const loginState = await startHydra(agent);
   const response = await agent.get(hydraCallback).query({ code, state: loginState }).expect(500);
   expectSecretsAbsent([...logs, response.text], [code, loginState, upstreamSecret]);
-  const debug = await agent.get('/audit/auth/debug').expect(200);
+  const debug = await agent.get(authDebugPath).expect(200);
   assert.equal(debug.body.isAuthenticated, false);
   assert.equal(fetchCalls.length, 0);
 });

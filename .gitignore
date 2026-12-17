@@ -138,7 +138,9 @@ dist
 /copilot_docs
 /data/gitlab
 /playwright-report
-/docs
+/docs/*
+!/docs/spec/
+.mutator/
 /doc
 /test-results
 /build
