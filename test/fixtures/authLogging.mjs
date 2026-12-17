@@ -6,6 +6,7 @@ import { Server } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { format } from 'node:util';
+import oauth from 'oauth';
 import request from 'supertest';
 
 const endpoint = 'https://mock-oauth.example.invalid';
@@ -18,6 +19,8 @@ const tokens = {
   id_token: 'dummy-id-token-actual-value'
 };
 const credentials = { clientSecret, clientId: 'dummy', callbackUrl: 'http://localhost/audit/auth/callback' };
+const hydraCallback = '/audit/auth/hydra/callback';
+const hydraFailure = '/audit/?error=hydra_auth';
 const providerConfig = {
   gitlab: {
     enabled: true, GITLAB_URL: endpoint, GITLAB_URL_INTERNAL: endpoint,
@@ -33,7 +36,7 @@ const providerConfig = {
     HYDRA_TOKEN_URL_INTERNAL: endpoint + '/hydra/token',
     HYDRA_USERINFO_URL_INTERNAL: endpoint + '/hydra/userinfo',
     HYDRA_CLIENT_ID: credentials.clientId, HYDRA_CLIENT_SECRET: credentials.clientSecret,
-    HYDRA_CALLBACK_URL: credentials.callbackUrl
+    HYDRA_CALLBACK_URL: 'http://localhost' + hydraCallback
   }
 };
 const logs = [];
@@ -84,6 +87,7 @@ before(async () => {
     const parsed = new URL(url);
     assert.equal(parsed.origin, endpoint);
     fetchCalls.push([url, options]);
+    if (parsed.pathname === '/hydra/token') return new Response(null, { status: 400 });
     if (nextFetchResponse) {
       const response = nextFetchResponse;
       nextFetchResponse = undefined;
@@ -97,6 +101,7 @@ before(async () => {
 
 beforeEach(() => {
   logs.length = 0;
+  fetchCalls.length = 0;
 });
 
 after(() => {
@@ -137,24 +142,86 @@ test('GitLab masks credentials and retains a server-generated correlation ID', a
   assert.equal(tokenBody.client_secret, clientSecret);
 });
 
-test('Hydra tokens and the session cookie stay out of permissions, rootpaths and debug output', async () => {
+async function startHydra(agent) {
+  const start = await agent.get('/audit/auth/hydra').expect(302);
+  const authorization = new URL(start.headers.location);
+  assert.equal(authorization.searchParams.get('redirect_uri'), providerConfig.hydra.HYDRA_CALLBACK_URL);
+  const loginState = authorization.searchParams.get('state');
+  assert.ok(loginState);
+  return loginState;
+}
+
+test('the shared callback rejects Hydra and makes no upstream request', async () => {
+  const agent = request.agent(app);
+  const loginState = await startHydra(agent);
+  const response = await agent.get('/audit/auth/callback').query({ code, state: loginState });
+  assert.equal(fetchCalls.length, 0, 'the shared callback must not contact Hydra');
+  assert.equal(response.status, 400);
+});
+
+test('Hydra rejects invalid state before token exchange', async (t) => {
+  const exchange = t.mock.method(oauth.OAuth2.prototype, 'getOAuthAccessToken', (...args) => {
+    args.at(-1)(new Error('unexpected token exchange'));
+  });
+  for (const invalidState of [undefined, 'different-state', ['first', 'second']]) {
+    const agent = request.agent(app);
+    await startHydra(agent);
+    await agent.get(hydraCallback).query({ code, state: invalidState }).expect(302).expect('Location', hydraFailure);
+    const debug = await agent.get('/audit/auth/debug').expect(200);
+    assert.equal(debug.body.isAuthenticated, false);
+  }
+  const loginState = await startHydra(request.agent(app));
+  await request.agent(app).get(hydraCallback).query({ code, state: loginState }).expect(302).expect('Location', hydraFailure);
+  assert.equal(exchange.mock.callCount(), 0);
+  assert.equal(fetchCalls.length, 0);
+});
+
+test('Hydra consumes state on successful login and keeps credentials out of logs', async (t) => {
+  const exchange = t.mock.method(oauth.OAuth2.prototype, 'getOAuthAccessToken', (_code, _params, done) => {
+    done(null, tokens.access_token, tokens.refresh_token, tokens);
+  });
   const agent = request.agent(app);
   const querySecret = 'qRoot-98f4e-permissions-query-dummy-secret';
-  const login = await agent.get('/audit/auth/callback').query({ code, state }).expect(302);
+  const loginState = await startHydra(agent);
+  const query = { code, state: loginState };
+  const login = await agent.get(hydraCallback).query(query).expect(302).expect('Location', '/audit/');
+  await agent.get(hydraCallback).query(query).expect(302).expect('Location', hydraFailure);
+  assert.equal(exchange.mock.callCount(), 1);
+  const [exchangedCode, params] = exchange.mock.calls[0].arguments;
+  assert.equal(exchangedCode, code);
+  assert.equal(params.redirect_uri, providerConfig.hydra.HYDRA_CALLBACK_URL);
   await agent.get('/audit/api/permissions').query({ rootPathId: querySecret }).expect(200);
   await agent.get('/audit/api/rootpaths');
+  const status = await agent.get('/audit/auth/status').expect(200);
+  assert.equal(status.body.user.email, 'audit@example.invalid');
   const debug = await agent.get('/audit/auth/debug').expect(200);
   assert.deepEqual(debug.body, { sessionExists: true, isAuthenticated: true });
-  expectSecretsAbsent(logs, [code, state, querySecret, ...Object.values(tokens)]);
+  expectSecretsAbsent(logs, [code, loginState, querySecret, ...Object.values(tokens)]);
   assert.ok(!logs.join('\n').includes(login.headers['set-cookie'][0].split(';')[0]));
+});
+
+test('Hydra token endpoint errors leave the session unauthenticated and redact upstream data', async (t) => {
+  const upstreamSecret = 'hydra-upstream-response-secret';
+  t.mock.method(oauth.OAuth2.prototype, 'getOAuthAccessToken', (_code, _params, done) => {
+    done({ statusCode: 400, data: JSON.stringify({ error: 'invalid_grant', error_description: upstreamSecret }) });
+  });
+  const agent = request.agent(app);
+  const loginState = await startHydra(agent);
+  const response = await agent.get(hydraCallback).query({ code, state: loginState }).expect(500);
+  expectSecretsAbsent([...logs, response.text], [code, loginState, upstreamSecret]);
+  const debug = await agent.get('/audit/auth/debug').expect(200);
+  assert.equal(debug.body.isAuthenticated, false);
+  assert.equal(fetchCalls.length, 0);
 });
 
 test('upstream failures, malformed JSON and URL query strings do not log raw data', async () => {
   const echoedSecret = 'upstream-response-contains-this-secret';
   const malformedSecret = 'malformed-json-contains-this-secret';
   const urlSecret = 'static-query-contains-this-secret';
+  const agent = request.agent(app);
+  await agent.get('/audit/auth/gitlab').expect(302);
   nextFetchResponse = new Response(echoedSecret, { status: 400 });
-  await request(app).get('/audit/auth/callback').query({ code, state });
+  await agent.get('/audit/auth/callback').query({ code, state });
   await request(app).post('/audit/api/rename').type('json')
     .send(`{"access_token":"${malformedSecret}"`).expect(500);
   await request(app).get(`/audit/styles/base.css?redirect=${providerConfig.hydra.HYDRA_AUTH_URL_INTERNAL}&access_token=${urlSecret}`)

@@ -1,57 +1,5 @@
-// Hydraトークン取得処理のカスタムヘルパー
+// Hydraのユーザー情報取得とチャレンジ処理
 import { logger } from './logger.js';
-
-/**
- * HydraからOAuth2トークンを取得するカスタム関数
- * @param {string} code - 認可コード
- * @param {string} clientId - クライアントID
- * @param {string} clientSecret - クライアントシークレット
- * @param {string} callbackUrl - コールバックURL
- * @param {string} state - CSRF保護用のstate値（必要な場合）
- * @returns {Promise<Object>} - トークン情報
- */
-export async function getHydraToken(options) {
-    const { req, code, clientId, clientSecret, callbackUrl, state = null } = options || {};
-    try {
-        // 内部通信用のHydra URLを使用
-
-        // FQDNごとの設定取得
-        const fqdn = req?.headers?.host || (typeof window !== 'undefined' ? window.location.host : 'default');
-        const { getAuthProviderConfig } = await import('../authProviderConfig.js');
-        const hydraConfig = getAuthProviderConfig(fqdn, 'hydra');
-        const hydraTokenUrl = hydraConfig?.HYDRA_TOKEN_URL_INTERNAL;
-        const tokenEndpoint = `${hydraTokenUrl}`;
-
-        logger.info('oauth.token_exchange.started', { req, provider: 'hydra', secrets: { code, clientSecret, state } });
-        const response = await fetch(tokenEndpoint, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/x-www-form-urlencoded'
-            },
-            body: new URLSearchParams({
-                'client_id': clientId,
-                'client_secret': clientSecret,
-                'code': code,
-                'grant_type': 'authorization_code',
-                'redirect_uri': callbackUrl,
-                ...(state && { 'state': state })
-            }).toString()
-        });
-
-        if (!response.ok) {
-            await response.body?.cancel().catch(() => {});
-            logger.warn('oauth.token_exchange.rejected', { req, provider: 'hydra', status: response.status });
-            throw new Error(`トークン取得失敗: ${response.status}`);
-        }
-
-        const tokenData = await response.json();
-        logger.info('oauth.token_exchange.succeeded', { req, provider: 'hydra', status: response.status, secrets: tokenData });
-        return tokenData;
-    } catch (error) {
-        logger.error('oauth.token_exchange.failed', { req, provider: 'hydra', error });
-        throw error;
-    }
-}
 
 /**
  * Hydraトークンを使用してユーザー情報を取得するカスタム関数
