@@ -19,6 +19,8 @@ COPY webpack.frontend.config.js ./
 RUN webpack --config webpack.frontend.config.js
 # 証明書・ツールを追加（定義ファイル取得用にcurlを含む）
 RUN apk add --no-cache ca-certificates coreutils curl
+# scratch イメージでアップロードの一時領域を使えるようにする
+RUN mkdir -p /runtime-root && mkdir -m 1777 /runtime-root/tmp
 
 # SEA (Single Executable Application) の生成
 RUN node --experimental-sea-config sea-config.json
@@ -28,6 +30,7 @@ RUN postject app.bin NODE_SEA_BLOB sea-prep.blob --sentinel-fuse NODE_SEA_FUSE_f
 # ---- ランタイムステージ ----
 FROM scratch
 WORKDIR /app
+COPY --from=builder /runtime-root/ /
 # バイナリと証明書をコピー
 COPY --from=builder /app/app.bin /app/app.bin
 COPY --from=builder /app/conf/ ./conf/
