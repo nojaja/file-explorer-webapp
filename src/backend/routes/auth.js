@@ -7,6 +7,7 @@ import { getHydraToken, getHydraUserInfo, acceptLoginChallenge, acceptConsentCha
 import { getUserPermissions } from "../services/authorizationService.js";
 import { getAuthProviderConfig } from "../authProviderConfig.js";
 import * as sourceMapSupport from 'source-map-support'
+import { logger } from '../util/logger.js';
 
 //デバッグ用のsourceMap設定
 sourceMapSupport.install();
@@ -51,7 +52,7 @@ function normalizeUser(u) {
 // Github認証開始
 router.get("/github", (req, res, next) => {
   if (!req.session) {
-    console.error('[auth/github] セッションが存在しません');
+    logger.error('oauth.session.unavailable', { req, provider: 'github', status: 500 });
     return res.status(500).send('セッション初期化エラー');
   }
   if (!req.session.oauth2) {
@@ -61,11 +62,12 @@ router.get("/github", (req, res, next) => {
   const fqdn = req?.headers?.host || (typeof window !== 'undefined' ? window.location.host : 'default');
   const githubConfig = getAuthProviderConfig(fqdn, 'github');
   if (!githubConfig || !githubConfig.enabled) {
-    console.error(`[auth/github] FQDN=${fqdn} のGithub認証設定が無効または未定義`);
+    logger.warn('oauth.config.unavailable', { req, provider: 'github', status: 403 });
     return res.status(403).send('Github認証はこのFQDNで利用できません');
   }
   // 必要なら他の設定値もセッションに保存可能
   req.session.githubAuthConfig = githubConfig;
+  logger.info('oauth.authorization.started', { req, provider: 'github' });
   passport.authenticate("github", {
     scope: ['user:email']
   })(req, res, next);
@@ -74,7 +76,7 @@ router.get("/github", (req, res, next) => {
 router.get("/gitlab", (req, res, next) => {
   // セッションを初期化（必要な場合）
   if (!req.session) {
-    console.error('[auth/gitlab] セッションが存在しません');
+    logger.error('oauth.session.unavailable', { req, provider: 'gitlab', status: 500 });
     return res.status(500).send('セッション初期化エラー');
   }
   
@@ -86,7 +88,7 @@ router.get("/gitlab", (req, res, next) => {
   const fqdn = req?.headers?.host || (typeof window !== 'undefined' ? window.location.host : 'default');
   const gitlabConfig = getAuthProviderConfig(fqdn, 'gitlab');
   if (!gitlabConfig || !gitlabConfig.enabled) {
-    console.error(`[auth/gitlab] FQDN=${fqdn} のGitLab認証設定が無効または未定義`);
+    logger.warn('oauth.config.unavailable', { req, provider: 'gitlab', status: 403 });
     return res.status(403).send('GitLab認証はこのFQDNで利用できません');
   }
   // セッションにGitLab URL情報を保存
@@ -96,6 +98,7 @@ router.get("/gitlab", (req, res, next) => {
   };
   // 必要なら他の設定値もセッションに保存可能
   req.session.gitlabAuthConfig = gitlabConfig;
+  logger.info('oauth.authorization.started', { req, provider: 'gitlab' });
 
   // Strategyを都度登録（FQDNごとに設定値が異なるため）
   passport.use("gitlab", new GitLabStrategy({
@@ -107,15 +110,7 @@ router.get("/gitlab", (req, res, next) => {
     authorizationURL: gitlabConfig.GITLAB_URL + "/oauth/authorize",
     scope: ["read_user"]
   }, (accessToken, refreshToken, profile, done) => {
-    console.log('[gitlab passport] 認証成功:', {
-      accessToken: accessToken.substring(0, 20) + '...',
-      refreshToken: refreshToken ? refreshToken.substring(0, 20) + '...' : 'なし',
-      profile: {
-        id: profile.id,
-        username: profile.username,
-        displayName: profile.displayName
-      }
-    });
+    logger.info('oauth.passport.succeeded', { provider: 'gitlab', secrets: { accessToken, refreshToken } });
     return done(null, profile);
   }));
 
@@ -128,7 +123,7 @@ router.get("/gitlab", (req, res, next) => {
 router.get("/hydra", (req, res, next) => {
   // セッションを初期化（必要な場合）
   if (!req.session) {
-    console.error('[auth/hydra] セッションが存在しません');
+    logger.error('oauth.session.unavailable', { req, provider: 'hydra', status: 500 });
     return res.status(500).send('セッション初期化エラー');
   }
   
@@ -141,11 +136,11 @@ router.get("/hydra", (req, res, next) => {
   const fqdn = req?.headers?.host || (typeof window !== 'undefined' ? window.location.host : 'default');
   const hydraConfig = getAuthProviderConfig(fqdn, 'hydra');
   if (!hydraConfig || !hydraConfig.enabled) {
-    console.error(`[auth/hydra] FQDN=${fqdn} のHydra認証設定が無効または未定義`);
+    logger.warn('oauth.config.unavailable', { req, provider: 'hydra', status: 403 });
     return res.status(403).send('Hydra認証はこのFQDNで利用できません');
   }
   req.session.hydraAuthConfig = hydraConfig;
-  console.log("hydraConfig",hydraConfig);
+  logger.info('oauth.authorization.started', { req, provider: 'hydra' });
 
   // Strategyを都度登録（FQDNごとに設定値が異なるため）
   passport.use("hydra", new OAuth2Strategy({
@@ -172,22 +167,13 @@ router.get("/hydra", (req, res, next) => {
         });
         if (userInfoResponse.ok) {
           const userInfo = await userInfoResponse.json();
-          console.log('[hydra passport] userinfoから取得したユーザー情報:', userInfo);
           profile = userInfo;
         }
       } catch (error) {
-        console.warn('[hydra passport] userinfoエンドポイントからの情報取得失敗:', error);
+        logger.error('oauth.userinfo.failed', { req, provider: 'hydra', error });
       }
     }
-    // hydraはprofile情報をid_tokenで返すため、ここでprofile取得処理を追加してもよい
-    // 必要に応じてjwtデコード等でprofileを構築
-    console.log('[hydra passport] 認証成功', {
-      accessToken: typeof accessToken === 'string' ? accessToken.substring(0, 20) + '...' : String(accessToken).substring(0, 20) + '...',
-      refreshToken: typeof refreshToken === 'string' ? refreshToken.substring(0, 20) + '...' : String(refreshToken || 'none').substring(0, 20) + '...',
-      refreshTokenType: typeof refreshToken,
-      profile: profile
-    });
-    console.log('[hydra passport] セッションID:', req.session?.id);
+    logger.info('oauth.passport.succeeded', { req, provider: 'hydra', secrets: { accessToken, refreshToken } });
     return done(null, { accessToken, refreshToken, profile });
   }));
 
@@ -212,8 +198,8 @@ router.get("/login", async (req, res) => {
     
     return res.redirect(acceptData.redirect_to);
   } catch (error) {
-    console.error(`[auth/login] エラー:`, error);
-    return res.status(500).send(`Login error: ${error.message}`);
+    logger.error('oauth.login.failed', { req, provider: 'hydra', error });
+    return res.status(500).send('ログイン処理に失敗しました');
   }
 });
 
@@ -236,8 +222,8 @@ router.get("/consent", async (req, res) => {
         
     return res.redirect(acceptData.redirect_to);
   } catch (error) {
-    console.error(`[auth/consent] エラー:`, error);
-    return res.status(500).send(`Consent error: ${error.message}`);
+    logger.error('oauth.consent.failed', { req, provider: 'hydra', error });
+    return res.status(500).send('コンセント処理に失敗しました');
   }
 });
 
@@ -254,10 +240,6 @@ router.get("/callback", async (req, res, next) => {
 
 // delegate 実装: 実際の処理を別関数に移動して callback の複雑度を下げる
 async function _processOAuthCallback(req, res) {
-  console.log(`[auth/callback] コールバック受信`);
-  console.log(`[auth/callback] セッションID: ${req.session?.id}`);
-  console.log(`[auth/callback] クエリパラメータ:`, req.query);
-  console.log(`[auth/callback] OAuth2States:`, req.session?.oauth2States);
   const code = req.query.code;
   const state = req.query.state;
   const isGitLabCallback = req.session?.gitlabUrls && code;
@@ -275,7 +257,7 @@ async function _processGitLabCallback(req, res, code) {
     let gitlabConfig = req.session.gitlabAuthConfig;
     if (!gitlabConfig) gitlabConfig = getAuthProviderConfig(fqdn, 'gitlab');
     if (!gitlabConfig) {
-      console.error(`[auth/callback] FQDN=${fqdn} のGitLab認証設定が見つかりません`);
+      logger.warn('oauth.config.unavailable', { req, provider: 'gitlab' });
       const prefix = (global?.config?.rootPrefix || '/').replace(/\/+$/, '');
       res.redirect(prefix + "/?error=gitlab_config");
       return true;
@@ -283,7 +265,7 @@ async function _processGitLabCallback(req, res, code) {
     const handled = await _handleGitLabCallback(req, res, code, gitlabConfig);
     return !!handled;
   } catch (error) {
-    console.error(`[auth/callback] GitLab認証エラー:`, error);
+    logger.error('oauth.callback.failed', { req, provider: 'gitlab', error });
     const prefix = (global?.config?.rootPrefix || '/').replace(/\/+$/, '');
     res.redirect(prefix +"/?error=gitlab_auth");
     return true;
@@ -296,7 +278,7 @@ async function _processHydraCallback(req, res, code, state) {
     const handled = await _handleHydraCallback(req, res, code, state);
     return !!handled;
   } catch (e) {
-    console.error('[auth/_processHydraCallback] エラー:', e);
+    logger.error('oauth.callback.failed', { req, provider: 'hydra', error: e });
     return false;
   }
 }
@@ -305,8 +287,7 @@ async function _processHydraCallback(req, res, code, state) {
 router.get("/hydra/callback", passport.authenticate("hydra", {
   failureRedirect: (global?.config?.rootPrefix || '/')+"/?error=hydra_auth"
 }), (req, res) => {
-  console.log(`[auth/hydra/callback] Hydra認証成功`);
-  console.log(`[auth/hydra/callback] ユーザー情報:`, req.user);
+  logger.info('oauth.callback.succeeded', { req, provider: 'hydra', status: 302 });
   
   // セッションにユーザー情報を保存
   req.session.user = req.user.profile;
@@ -338,7 +319,6 @@ router.get("/logout", (req, res) => {
 // ログイン状態確認API
 router.get("/status", (req, res) => {
   const fqdn = req?.headers?.host || (typeof window !== 'undefined' ? window.location.host : 'default');
-  console.log(fqdn, global.authList);
 
   const currentAuthConfig = _resolveAuthConfigForFqdn(fqdn);
   if (currentAuthConfig.noAuthRequired) return res.json(_guestAuthResponse(currentAuthConfig));
@@ -382,19 +362,16 @@ router.get('/config', (req, res) => {
   // global.authConfigはindex.jsでJSONから初期化済み
   const fqdn = req?.headers?.host || (typeof window !== 'undefined' ? window.location.host : 'default');
   const ret = global.authList[fqdn] || global.authList["default"] || {};
-  console.log(`[auth/config] FQDN=${fqdn} の認証設定:`, ret);
+  logger.info('oauth.config.read', { req });
   res.json(ret);
 });
 
 // デバッグ用セッション情報API
 router.get("/debug", (req, res) => {
   res.json({
-    sessionID: req.session?.id,
     sessionExists: !!req.session,
-    sessionKeys: Object.keys(req.session || {}),
-    oauth2States: req.session?.oauth2States,
-    isAuthenticated: req.isAuthenticated ? req.isAuthenticated() : false,
-  user: req.user || null  });
+    isAuthenticated: !!(req.session?.isAuthenticated || req.isAuthenticated?.())
+  });
 });
 
 export default router;
@@ -402,7 +379,6 @@ export default router;
 // GitLab コールバック処理を分離
 async function _handleGitLabCallback(req, res, code, gitlabConfig) {
   try {
-    console.log(`[auth/callback] GitLab認証コード検出: ${code.substring(0, 10)}...`);
     const tokenData = await getGitLabToken({
       code,
       clientId: gitlabConfig.GITLAB_CLIENT_ID,
@@ -410,20 +386,18 @@ async function _handleGitLabCallback(req, res, code, gitlabConfig) {
       callbackUrl: gitlabConfig.GITLAB_CALLBACK_URL,
       req
     });
-    console.log(`[auth/callback] 取得access_token: ${tokenData.access_token ? tokenData.access_token.substring(0, 10) + '...' : 'undefined'}`);
     const userData = await getGitLabUserInfo(req, tokenData.access_token);
-    console.log(`[auth/callback] GitLabユーザー情報取得成功: ${userData.name}`);
 
     req.session.user = userData;
     req.session.accessToken = tokenData.access_token;
     req.session.isAuthenticated = true;
 
-    console.log(`[auth/callback] GitLab認証成功、トップページにリダイレクト`);
+    logger.info('oauth.callback.succeeded', { req, provider: 'gitlab', status: 302 });
     const prefix = (global?.config?.rootPrefix || '/').replace(/\/+$/, '');
     res.redirect(prefix + "/");
     return true;
   } catch (err) {
-    console.error('[auth/_handleGitLabCallback] エラー:', err);
+    logger.error('oauth.callback.failed', { req, provider: 'gitlab', error: err });
     return false;
   }
 }
@@ -432,29 +406,25 @@ async function _handleGitLabCallback(req, res, code, gitlabConfig) {
 async function _handleHydraCallback(req, res, code, state) {
   // 分割されたヘルパーで処理を簡潔化
   try {
-    console.log(`[auth/callback] Hydra認証コード検出: ${code.substring(0, 10)}...`);
-
-    if (state) console.log(`[auth/callback] stateパラメータ: ${state}`);
-
     const hydraConfig = _resolveHydraConfig(req);
     if (!hydraConfig) {
-      const fqdn = req?.headers?.host || (typeof window !== 'undefined' ? window.location.host : 'default');
-      console.error(`[auth/callback] FQDN=${fqdn} のHydra認証設定が見つかりません`);
+      logger.warn('oauth.config.unavailable', { req, provider: 'hydra' });
       const prefix = (global?.config?.rootPrefix || '/').replace(/\/+$/, '');
       res.redirect(prefix + "/?error=hydra_config");
       return true;
     }
 
     const tokenData = await _exchangeHydraToken(req, code, hydraConfig, state);
-    const userData = await _fetchHydraUserInfo(tokenData);
+    const userData = await getHydraUserInfo(tokenData.access_token);
     const profileUser = _buildHydraProfile(userData, tokenData);
     _saveHydraSession(req, profileUser, tokenData, hydraConfig);
 
+    logger.info('oauth.callback.succeeded', { req, provider: 'hydra', status: 302 });
     const prefix = (global?.config?.rootPrefix || '/').replace(/\/+$/, '');
     res.redirect(prefix + "/");
     return true;
   } catch (error) {
-    console.error(`[auth/callback] Hydra認証エラー:`, error);
+    logger.error('oauth.callback.failed', { req, provider: 'hydra', error });
     return false;
   }
 }
@@ -477,11 +447,6 @@ async function _exchangeHydraToken(req, code, hydraConfig, state) {
     callbackUrl: hydraConfig.HYDRA_CALLBACK_URL,
     state
   });
-}
-
-// helper: ユーザー情報取得
-async function _fetchHydraUserInfo(tokenData) {
-  return getHydraUserInfo(tokenData.access_token);
 }
 
 // helper: profile を作成

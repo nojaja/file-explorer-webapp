@@ -2,6 +2,7 @@
 // ブラウザがhydraコンテナ名で直接アクセスできないため、
 // レスポンス内のコンテナURL（hydra:4444/hydra:4445）をブラウザアクセス用URL（localhost:4444/localhost:4445）に置き換える
 import { getAuthProviderConfig } from '../authProviderConfig.js';
+import { logger } from '../util/logger.js';
 
 function _processUrl(url, hydraConfig) {
   if (!url) return url;
@@ -12,21 +13,17 @@ function _processUrl(url, hydraConfig) {
   const adminBrowser = hydraConfig.HYDRA_ADMIN_URL;
 
   if (authContainer && processedUrl.includes(authContainer)) {
-    console.log(`[hydraUrlReplace] URLにHydra Auth コンテナURL検出: ${url}`);
     processedUrl = processedUrl.replace(new RegExp(authContainer, 'g'), authBrowser);
-    console.log(`[hydraUrlReplace] 修正後URL: ${processedUrl}`);
   }
 
   if (adminContainer && processedUrl.includes(adminContainer)) {
-    console.log(`[hydraUrlReplace] URLにHydra Admin コンテナURL検出: ${url}`);
     processedUrl = processedUrl.replace(new RegExp(adminContainer, 'g'), adminBrowser);
-    console.log(`[hydraUrlReplace] 修正後URL: ${processedUrl}`);
   }
 
   return processedUrl;
 }
 
-function _createRedirectOverride(originalRedirect, hydraConfig) {
+function _createRedirectOverride(originalRedirect, hydraConfig, req) {
   return function redirectOverride(status, url) {
     try {
       let redirectUrl = url;
@@ -37,16 +34,17 @@ function _createRedirectOverride(originalRedirect, hydraConfig) {
       }
       const modifiedUrl = _processUrl(redirectUrl, hydraConfig);
       if (modifiedUrl !== redirectUrl) {
+        logger.info('oauth.redirect_url.rewritten', { req, provider: 'hydra' });
         return originalRedirect.call(this, redirectStatus, modifiedUrl);
       }
     } catch (err) {
-      console.error('[hydraUrlReplace] リダイレクト処理エラー:', err);
+      logger.error('oauth.redirect_url.failed', { req, provider: 'hydra', error: err });
     }
     return originalRedirect.apply(this, arguments);
   };
 }
 
-function _createSendOverride(originalSend, hydraConfig) {
+function _createSendOverride(originalSend, hydraConfig, req) {
   return function sendOverride(body) {
     try {
       const contentType = this.getHeader ? this.getHeader('content-type') : null;
@@ -56,7 +54,7 @@ function _createSendOverride(originalSend, hydraConfig) {
         if (modified) return originalSend.call(this, modifiedBody);
       }
     } catch (err) {
-      console.error('[hydraUrlReplace] 処理エラー:', err);
+      logger.error('oauth.response_url.failed', { req, provider: 'hydra', error: err });
     }
     return originalSend.call(this, body);
   };
@@ -70,12 +68,10 @@ function _replaceBodyUrls(body, hydraConfig) {
   const adminContainer = hydraConfig.HYDRA_ADMIN_URL_INTERNAL;
   const adminBrowser = hydraConfig.HYDRA_ADMIN_URL;
   if (authContainer && body.includes(authContainer)) {
-    console.log('[hydraUrlReplace] レスポンスボディにHydra Auth コンテナURL検出');
     modifiedBody = modifiedBody.replace(new RegExp(authContainer, 'g'), authBrowser);
     modified = true;
   }
   if (adminContainer && body.includes(adminContainer)) {
-    console.log('[hydraUrlReplace] レスポンスボディにHydra Admin コンテナURL検出');
     modifiedBody = modifiedBody.replace(new RegExp(adminContainer, 'g'), adminBrowser);
     modified = true;
   }
@@ -94,10 +90,12 @@ export function hydraUrlReplaceMiddleware(req, res, next) {
     return;
   }
 
-  if (req.url) req.url = _processUrl(req.url, hydraConfig);
+  const originalUrl = req.url;
+  req.url = _processUrl(originalUrl, hydraConfig);
+  if (req.url !== originalUrl) logger.info('oauth.request_url.rewritten', { req, provider: 'hydra' });
 
-  res.redirect = _createRedirectOverride(originalRedirect, hydraConfig);
-  res.send = _createSendOverride(originalSend, hydraConfig);
+  res.redirect = _createRedirectOverride(originalRedirect, hydraConfig, req);
+  res.send = _createSendOverride(originalSend, hydraConfig, req);
 
   next();
 }

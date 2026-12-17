@@ -1,6 +1,7 @@
 import express from "express";
 import { getUserPermissions } from "../services/authorizationService.js";
 import { accessAuthorizationMiddleware } from "../middlewares/authMiddleware.js"; // 認証＋アクセス権限ミドルウェアに変更
+import { logger } from "../util/logger.js";
 
 const router = express.Router();
 
@@ -17,15 +18,10 @@ function _extractEmailFromRequest(req) {
 // 指定ROOT_PATHの権限を返すAPI
 // GET /api/permissions?rootPathId=xxx
 router.get('/', accessAuthorizationMiddleware, (req, res) => {
-  console.log('[permissions] req.user:', req.user);
-  console.log('[permissions] req.session:', req.session);
-
   const email = _extractEmailFromRequest(req);
   const rootPathId = req.query.rootPathId;
-  console.log('[permissions] email:', email, 'rootPathId:', rootPathId);
-
   if (!email) {
-    console.warn('[permissions] email未取得で401');
+    logger.warn('auth.permissions.unauthenticated', { req, status: 401 });
     return res.status(401).json({ error: '未認証です' });
   }
 
@@ -33,10 +29,11 @@ router.get('/', accessAuthorizationMiddleware, (req, res) => {
 
   try {
     const permissions = getUserPermissions(email, rootPathId);
+    logger.info('auth.permissions.succeeded', { req, status: 200 });
     res.json({ permissions });
   } catch (e) {
-    console.error('[permissions] getUserPermissions例外', e);
-    res.status(500).json({ error: '権限取得エラー', detail: e.message });
+    logger.error('auth.permissions.failed', { req, error: e });
+    res.status(500).json({ error: '権限取得エラー' });
   }
 });
 

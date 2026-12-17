@@ -1,5 +1,6 @@
 // 認証・認可ミドルウェア
 import { getHydraUserInfo } from "../util/hydraTokenHelper.js";
+import { logger } from "../util/logger.js";
 import { isEmailAuthorized, getUserByEmail } from "../services/userService.js";
 import { canUserAccess, canUserPerformAction, getUserPermissions } from "../services/authorizationService.js";
 
@@ -19,21 +20,23 @@ function _extractEmailFromReq(req) {
  * リクエストヘッダーのAuthorizationトークンをチェックして認証状態を確認
  */
 export async function authMiddleware(req, res, next) {
-    console.log('[authMiddleware] req.headers.cookie:', req.headers.cookie);
+    if (req.headers.cookie) {
+        logger.info('auth.cookie.received', { req, secrets: { cookie: req.headers.cookie } });
+    }
 
     // 認証が無効な場合はスキップ
     if (global.authList.noAuthRequired) {
-        console.log('[authMiddleware] 認証なしモード');
+        logger.info('auth.not_required', { req, provider: 'none' });
         return next();
     }
 
     // セッション認証（GitLab, GitHub, Hydraのいずれか）
     if (req.isAuthenticated && req.isAuthenticated()) {
-        console.log('[authMiddleware] セッション認証OK:', req.user);
+        logger.info('auth.passport.succeeded', { req });
         return next();
     }
     if (req.session && req.session.user) {
-        console.log('[authMiddleware] セッションuser認証OK:', req.session.user);
+        logger.info('auth.session.succeeded', { req });
         req.user = req.session.user;
         return next();
     }
@@ -44,17 +47,17 @@ export async function authMiddleware(req, res, next) {
         const token = authHeader.substring(7);
         try {
             const userInfo = await getHydraUserInfo(token);
-            console.log('[authMiddleware] Bearer認証OK:', userInfo);
+            logger.info('auth.bearer.succeeded', { req, provider: 'hydra' });
             req.user = userInfo;
             req.accessToken = token;
             return next();
         } catch (error) {
-            console.error('[authMiddleware] Bearer認証エラー:', error);
+            logger.error('auth.bearer.failed', { req, provider: 'hydra', error });
         }
     }
 
     // どちらもなければ401
-    console.log('[authMiddleware] 認証情報なし');
+    logger.warn('auth.missing', { req, status: 401 });
     return res.status(401).json({
         error: 'Unauthorized',
         message: '認証が必要です。ログインしてください。'
@@ -68,13 +71,13 @@ export async function authMiddleware(req, res, next) {
 export async function emailAuthorizationMiddleware(req, res, next) {
     // 認証が無効な場合はスキップ
     if (global.authList.noAuthRequired) {
-        console.log('[emailAuthorizationMiddleware] 認証なしモード');
+        logger.info('auth.not_required', { req, provider: 'none' });
         return next();
     }
 
     // 認証ミドルウェアが先に実行されていることを確認
     if (!req.user) {
-        console.error('[emailAuthorizationMiddleware] ユーザー情報が見つかりません');
+        logger.warn('auth.email.unauthenticated', { req, status: 401 });
         return res.status(401).json({ 
             error: 'Unauthorized', 
             message: '認証情報が不正です。' 
@@ -83,7 +86,7 @@ export async function emailAuthorizationMiddleware(req, res, next) {
 
     const userEmail = req.user.email;
     if (!userEmail) {
-        console.error('[emailAuthorizationMiddleware] ユーザーにEmailアドレスが設定されていません');
+        logger.warn('auth.email.missing', { req, status: 403 });
         return res.status(403).json({ 
             error: 'Forbidden', 
             message: 'Emailアドレスが設定されていないため、アクセスできません。' 
@@ -93,14 +96,14 @@ export async function emailAuthorizationMiddleware(req, res, next) {
     // Email認可チェック
     const isAuthorized = isEmailAuthorized(userEmail);
     if (!isAuthorized) {
-        console.warn(`[emailAuthorizationMiddleware] 許可されていないEmailアドレス: ${userEmail}`);
+        logger.warn('auth.email.denied', { req, status: 403 });
         return res.status(403).json({ 
             error: 'Forbidden', 
             message: `アクセスが拒否されました。Emailアドレス「${userEmail}」は許可されていません。` 
         });
     }
 
-    console.log(`[emailAuthorizationMiddleware] Email認可成功: ${userEmail}`);
+    logger.info('auth.email.allowed', { req });
     
     // ローカルユーザー情報も取得してリクエストに追加
     const localUser = getUserByEmail(userEmail);
@@ -135,14 +138,14 @@ export async function adminAuthMiddleware(req, res, next) {
         
         const userEmail = req.user?.email?.toLowerCase();
         if (!adminEmails.includes(userEmail)) {
-            console.warn(`[adminAuthMiddleware] 管理者権限なし: ${userEmail}`);
+            logger.warn('auth.admin.denied', { req, status: 403 });
             return res.status(403).json({ 
                 error: 'Forbidden', 
                 message: '管理者権限が必要です。' 
             });
         }
         
-        console.log(`[adminAuthMiddleware] 管理者認証成功: ${userEmail}`);
+        logger.info('auth.admin.allowed', { req });
         next();
     });
 }
@@ -158,22 +161,14 @@ export async function adminAuthMiddleware(req, res, next) {
 export async function accessAuthorizationMiddleware(req, res, next) {
     // 認証が無効な場合はスキップ
     if (global.authList.noAuthRequired) {
-        console.log('[accessAuthorizationMiddleware] 認証なしモード');
+        logger.info('auth.not_required', { req, provider: 'none' });
         return next();
-    }    let userEmail = null;
-    userEmail = _extractEmailFromReq(req);
-
-    if (!userEmail) {
-        console.error('[accessAuthorizationMiddleware] ユーザー情報が見つかりません');
-        return res.status(401).json({ 
-            error: 'Unauthorized', 
-            message: '認証情報が不正です。再度ログインしてください。' 
-        });
     }
+    const userEmail = _extractEmailFromReq(req);
 
     // ユーザー情報が見つからない場合
     if (!userEmail) {
-        console.error('[accessAuthorizationMiddleware] ユーザー情報が見つかりません');
+        logger.warn('auth.access.unauthenticated', { req, status: 401 });
         return res.status(401).json({ 
             error: 'Unauthorized', 
             message: '認証情報が不正です。再度ログインしてください。' 
@@ -182,9 +177,12 @@ export async function accessAuthorizationMiddleware(req, res, next) {
 
     // アクセス権チェック（viewアクセス）
     const canAccess = canUserAccess(userEmail);
-    if (!canAccess) return res.status(403).json({ error: 'Forbidden', message: `アクセスが拒否されました。Emailアドレス「${userEmail}」にはアクセス権限がありません。` });
+    if (!canAccess) {
+        logger.warn('auth.access.denied', { req, status: 403 });
+        return res.status(403).json({ error: 'Forbidden', message: `アクセスが拒否されました。Emailアドレス「${userEmail}」にはアクセス権限がありません。` });
+    }
 
-    console.log(`[accessAuthorizationMiddleware] アクセス認可成功: ${userEmail}`);
+    logger.info('auth.access.allowed', { req });
     req.userPermissions = getUserPermissions(userEmail);
     const localUser = getUserByEmail(userEmail);
     if (localUser) req.localUser = localUser;
@@ -201,27 +199,27 @@ export function createActionAuthorizationMiddleware(action) {
     return async (req, res, next) => {
         // 認証が無効な場合はスキップ
         if (global.authList.noAuthRequired) {
-            console.log(`[actionAuthMiddleware:${action}] 認証なしモード`);
+            logger.info('auth.not_required', { req, provider: 'none' });
             return next();
         }
 
         const userEmail = _extractEmailFromReq(req);
         if (!userEmail) {
-            console.error(`[actionAuthMiddleware:${action}] ユーザー情報が不正です`);
+            logger.warn('auth.action.unauthenticated', { req, status: 401 });
             return res.status(401).json({ error: 'Unauthorized', message: '認証情報が不正です。' });
         }
 
         const canPerform = canUserPerformAction(userEmail, action);
         
         if (!canPerform) {
-            console.warn(`[actionAuthMiddleware:${action}] 操作権限なし: ${userEmail}`);
+            logger.warn('auth.action.denied', { req, status: 403 });
             return res.status(403).json({ 
                 error: 'Forbidden', 
                 message: `この操作は許可されていません。権限が不足しています。` 
             });
         }
 
-        console.log(`[actionAuthMiddleware:${action}] 操作認可成功: ${userEmail}`);
+        logger.info('auth.action.allowed', { req });
         next();
     };
 }

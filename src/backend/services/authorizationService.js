@@ -179,13 +179,10 @@ export function getUserPermissionLevel(email, rootPathId) {
     const rule = getUserRule(email);
     
     if (!rule || !rule.rootPathPermissions) {
-        console.log(`[AuthorizationService] ${email} の ${rootPathId} 権限レベル: ${authorizationConfig.authorization.defaultPermission} (デフォルト)`);
         return authorizationConfig.authorization.defaultPermission;
     }
     
-    const permissionLevel = rule.rootPathPermissions[rootPathId] || authorizationConfig.authorization.defaultPermission;
-    console.log(`[AuthorizationService] ${email} の ${rootPathId} 権限レベル: ${permissionLevel}`);
-    return permissionLevel;
+    return rule.rootPathPermissions[rootPathId] || authorizationConfig.authorization.defaultPermission;
 }
 
 /**

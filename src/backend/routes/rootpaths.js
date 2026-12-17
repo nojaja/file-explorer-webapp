@@ -11,7 +11,6 @@ const router = express.Router();
  * GET /api/rootpaths - ユーザーがアクセス可能なROOT_PATH一覧を取得
  */
 router.get("/", authMiddleware, async (req, res) => {
-    console.log('[rootpaths] req.headers.cookie:', req.headers.cookie);
     try {
         const userEmail = req.user?.email || req.session?.user?.email;
         

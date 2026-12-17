@@ -1,3 +1,4 @@
+import "./util/suppressSensitiveDebug.js";
 import path from "path";
 import fs from "fs";
 import dotenv from "dotenv";
@@ -7,6 +8,7 @@ import session from "express-session";
 import passport from "passport";
 import { fileURLToPath } from "url";
 import Handlebars from "handlebars";
+import { assignRequestId, logger } from "./util/logger.js";
 import listRouter from "./routes/list.js";
 import downloadRouter from "./routes/download.js";
 import deleteRouter from "./routes/delete.js";
@@ -50,9 +52,8 @@ try {
   const raw = fs.readFileSync(providerConfigPath, "utf8");
   providerConfig = JSON.parse(raw);
   providerConfig = _applyProviderConfigOverrides(providerConfig);
-  console.log('[認証プロバイダー設定] 読み込み成功:', providerConfigPath);
 } catch (e) {
-  console.error('[認証プロバイダー設定] 読み込み失敗:', providerConfigPath, e);
+  logger.error('oauth.config.failed', { error: e });
   providerConfig = { providers: []};
 }
 
@@ -67,7 +68,7 @@ try {
     }
   }
 } catch (error) {
-  console.error('[認証プロバイダー設定] 読み込みエラー:', error);
+  logger.error('oauth.config.failed', { error });
 }
 
 function _processProviderConfigForFqdn(fqdn, providersObj) {
@@ -75,7 +76,7 @@ function _processProviderConfigForFqdn(fqdn, providersObj) {
   for (const [providerName, providerObj] of Object.entries(providersObj || {})) {
     if (providerObj && providerObj.enabled) enabledProviders[providerName] = providerObj;
   }
-  console.log(`[認証プロバイダー設定] FQDN: ${fqdn}, 有効プロバイダー数: ${Object.keys(enabledProviders).length}`, enabledProviders);
+  logger.info('oauth.config.loaded', { count: Object.keys(enabledProviders).length });
   global.authList[fqdn] = { noAuthRequired: false };
   global.authConfig[fqdn] = {};
   for (const providerName of Object.keys(enabledProviders)) {
@@ -99,12 +100,8 @@ function _applyProviderConfigOverrides(config) {
     providersObj.gitlab.GITLAB_URL = gitlabPublicUrl;
   }
 
-  console.log('[認証プロバイダー設定] GitLab公開URLを環境変数で上書き:', gitlabPublicUrl);
   return config;
 }
-
-console.log('[認証設定]', global.authList, global.authConfig, global.config);
-console.log('[認証設定] 認可設定ファイルパス:', global.config.authorizationConfigPath);
 
 // Handlebarsテンプレートヘルパー関数（後で定義される__dirnameを使用）
 let templatesDir;
@@ -115,6 +112,7 @@ initializeAuthorization();
 // 初期化
 initializeAllowedEmails();
 const app = express();
+app.use(assignRequestId);
 const PORT = process.env.PORT || 3000;
 
 // CORS設定（フロントエンドが同一オリジンでない場合は環境変数で指定）
@@ -164,33 +162,16 @@ app.get(`${rootPrefix}`, async (req, res) => {
     res.setHeader('Content-Type', 'text/html');
     res.send(html);
   } catch (e) {
-    console.error('[index.html配信エラー]', e);
+    logger.error('http.page.failed', { req, error: e });
     res.status(500).send('index.htmlの配信に失敗しました');
   }
 });
 // その他静的ファイル
 app.use(rootPrefix, express.static(path.join(process.cwd(), "src/frontend")));
 // CSS ファイルの配信（正しいMIMEタイプを設定）
-app.use(`${rootPrefix}styles`, (req, res, next) => {
-  const cssPath = path.join(process.cwd(), "src/styles");
-  console.log(`[CSS middleware] リクエストパス: ${req.path}, フルパス: ${req.originalUrl}, ファイルパス: ${cssPath}`);
-  console.log(`[CSS middleware] process.cwd(): ${process.cwd()}`);
-  // ファイル存在確認のためのデバッグ情報
-  try {
-    const fs = require('fs');
-    const files = fs.readdirSync(cssPath);
-    console.log(`[CSS middleware] stylesディレクトリ内のファイル:`, files);
-    const requestedFile = path.join(cssPath, req.path);
-    const exists = fs.existsSync(requestedFile);
-    console.log(`[CSS middleware] 要求されたファイル: ${requestedFile}, 存在: ${exists}`);
-  } catch (error) {
-    console.error(`[CSS middleware] ファイル確認エラー:`, error);
-  }
-  next();
-}, express.static(path.join(process.cwd(), "src/styles"), {
+app.use(`${rootPrefix}styles`, express.static(path.join(process.cwd(), "src/styles"), {
   setHeaders: (res, filePath) => {
     if (filePath.endsWith('.css')) {
-      console.log(`[CSS headers] CSSファイル配信: ${filePath}, Content-Type: text/css`);
       res.setHeader('Content-Type', 'text/css');
     }
   }
@@ -217,25 +198,25 @@ app.get(`${rootPrefix}login`, (req, res) => {
     const html = renderTemplate('login', { login_challenge });
     res.send(html);
   } catch (error) {
-    console.error("[login] テンプレートレンダリングエラー:", error);
+    logger.error('oauth.login.template_failed', { req, provider: 'hydra', error });
     res.status(500).send("ログイン画面の表示でエラーが発生しました");
   }
 });
 
 app.post(`${rootPrefix}login`, express.urlencoded({ extended: false }), async (req, res) => {
-  console.log("[アクセス] /login POST 受信", req.body);
   const { login_challenge, username, email } = req.body;
+  logger.info('oauth.login.received', { req, provider: 'hydra', secrets: { login_challenge } });
 
   // 入力検証
   const invalid = _validateLoginInput(login_challenge, username);
-  if (invalid) return _renderError(res, { title: '入力エラー', message: invalid.message, backLink: `/login?login_challenge=${login_challenge}`, status: invalid.status });
+  if (invalid) return _renderError(req, res, { title: '入力エラー', message: invalid.message, backLink: `/login?login_challenge=${login_challenge}`, status: invalid.status });
 
   // Email 正規化
   const finalEmail = _computeFinalEmail(username, email);
 
   try {
-    const result = _processLogin(username, finalEmail, req);
-  if (!result.isAuthorized) return _renderError(res, { title: 'アクセス拒否', message: `申し訳ございません。お使いのメールアドレス「${finalEmail}」はこのシステムにアクセスする権限がありません。`, backLink: `/login?login_challenge=${login_challenge}`, status: 403 });
+    const result = loginUser(username, finalEmail);
+    if (!result.isAuthorized) return _renderError(req, res, { title: 'アクセス拒否', message: `申し訳ございません。お使いのメールアドレス「${finalEmail}」はこのシステムにアクセスする権限がありません。`, backLink: `/login?login_challenge=${login_challenge}`, status: 403 });
 
     // セッションに保存
     req.session.users = req.session.users || {};
@@ -244,12 +225,12 @@ app.post(`${rootPrefix}login`, express.urlencoded({ extended: false }), async (r
     // Hydra による accept
     const subject = JSON.stringify({ username: result.user.username, email: result.user.email, userId: result.user.id });
     const acceptData = await acceptLoginChallenge(req, login_challenge, subject);
-    console.log("[hydra login accept] 成功:", acceptData);
+    logger.info('oauth.login.accepted', { req, provider: 'hydra' });
     if (acceptData.redirect_to) return res.redirect(acceptData.redirect_to);
-    return res.status(500).send(`hydra login accept失敗: ${JSON.stringify(acceptData)}`);
+    return res.status(500).send("hydra login accept失敗");
   } catch (err) {
-    console.error("[hydra login accept] 例外発生:", err);
-  return _renderError(res, { title: '認証エラー', message: `認証処理中にエラーが発生しました: ${err.message}`, backLink: `/login?login_challenge=${login_challenge}`, status: 500 });
+    logger.error('oauth.login.failed', { req, provider: 'hydra', error: err });
+    return _renderError(req, res, { title: '認証エラー', message: '認証処理中にエラーが発生しました', backLink: `/login?login_challenge=${login_challenge}`, status: 500 });
   }
 });
 
@@ -265,18 +246,12 @@ function _computeFinalEmail(username, email) {
   return `${username}@example.com`;
 }
 
-function _processLogin(username, finalEmail) {
-  const loginResult = loginUser(username, finalEmail);
-  console.log("[ユーザーログイン結果]", loginResult);
-  return loginResult;
-}
-
-function _renderError(res, { title, message, backLink = null, status = 500 }) {
+function _renderError(req, res, { title, message, backLink = null, status = 500 }) {
   try {
     const html = renderTemplate('error', { title, message, backLink });
     return res.status(status).send(html);
   } catch (err) {
-    console.error('[テンプレートエラー]', err);
+    logger.error('oauth.error_template.failed', { req, provider: 'hydra', error: err });
     return res.status(status).send(message);
   }
 }
@@ -315,16 +290,16 @@ app.get(`${rootPrefix}consent`, async (req, res) => {
     });
     res.send(html);
   } catch (error) {
-    console.error("[consent] コンセントリクエスト取得エラー:", error);
+    logger.error('oauth.consent_request.failed', { req, provider: 'hydra', error });
     try {
       const html = renderTemplate('error', {
         title: 'コンセント情報取得エラー',
-        message: `エラー: ${error.message}`,
+        message: 'コンセント情報の取得に失敗しました',
         backLink: null
       });
       res.status(500).send(html);
     } catch (templateError) {
-      console.error("[consent] エラーテンプレートレンダリングエラー:", templateError);
+      logger.error('oauth.consent.template_failed', { req, provider: 'hydra', error: templateError });
       res.status(500).send("コンセント情報の取得でエラーが発生しました");
     }
   }
@@ -348,7 +323,7 @@ app.post(`${rootPrefix}consent`, express.urlencoded({ extended: false }), async 
     if (accept === "1") {
       // 許可: hydraTokenHelperを使用してコンセント受け入れ（ユーザー情報付き）
       data = await acceptConsentChallenge(req, consent_challenge, ["openid", "profile", "email"], userInfo);
-      console.log("[consent accept] ユーザー情報を含めてコンセント受け入れ:", userInfo);
+      logger.info('oauth.consent.accepted', { req, provider: 'hydra' });
     } else {
       // 拒否: hydraTokenHelperを使用してコンセント拒否
       data = await rejectConsentChallenge(req, consent_challenge);
@@ -357,16 +332,16 @@ app.post(`${rootPrefix}consent`, express.urlencoded({ extended: false }), async 
     // リダイレクト処理
     if (data.redirect_to) return res.redirect(data.redirect_to);
     return res.status(500).send(`hydra consent ${accept === "1" ? "accept" : "reject"}失敗`);  } catch (error) {
-    console.error("[consent] 処理エラー:", error);
+    logger.error('oauth.consent.failed', { req, provider: 'hydra', error });
     try {
       const html = renderTemplate('error', {
         title: 'コンセント処理エラー',
-        message: `エラー: ${error.message}`,
+        message: 'コンセント処理に失敗しました',
         backLink: `/consent?consent_challenge=${consent_challenge}`
       });
       return res.status(500).send(html);
     } catch (templateError) {
-      console.error("[consent] エラーテンプレートレンダリングエラー:", templateError);
+      logger.error('oauth.consent.template_failed', { req, provider: 'hydra', error: templateError });
       return res.status(500).send("コンセント処理でエラーが発生しました");
     }
   }
@@ -385,17 +360,10 @@ Handlebars.registerHelper('nl2br', function(text) {
 });
 
 renderTemplate = (templateName, data = {}) => {
-  try {
-    const templatePath = path.join(templatesDir, `${templateName}.hbs`);
-    const templateContent = fs.readFileSync(templatePath, 'utf8');
-    const template = Handlebars.compile(templateContent);
-    const rendered = template(data);
-    // テンプレートから返すHTML内のプレースホルダを置換して返す
-    return rendered.replace(/__WEB_ROOT_PATH__/g, rootPrefix.replace(/\/$/, ''));
-  } catch (error) {
-    console.error(`[renderTemplate] テンプレート読み込みエラー (${templateName}):`, error);
-    throw error;
-  }
+  const templatePath = path.join(templatesDir, `${templateName}.hbs`);
+  const templateContent = fs.readFileSync(templatePath, 'utf8');
+  const template = Handlebars.compile(templateContent);
+  return template(data).replace(/__WEB_ROOT_PATH__/g, rootPrefix.replace(/\/$/, ''));
 };
 
 // --- パスポート戦略のグローバル初期化はFQDNごとの設定に対応できないためコメントアウト ---
@@ -410,18 +378,15 @@ passport.deserializeUser((user, done) => {
 
 // エラーハンドリング
 app.use((err, req, res, next) => {
-  // next は Express のエラーハンドラシグネチャのために受け取るが、
-  // 現状では未使用のため void で参照して lint を回避する
-  void next;
-  console.error("エラー発生:", err);
-  res.status(500).json({ error: "サーバ内部エラーが発生しました" });
+  logger.error('http.request.failed', { req, error: err });
+  if (res.headersSent) return next(new Error('サーバ内部エラーが発生しました'));
+  return res.status(500).json({ error: "サーバ内部エラーが発生しました" });
 });
 
 // SPA用catch-all（静的ファイルに該当しない場合のみindex.htmlを返す）
 // 注意: 未マッチルートでは SPA の index.html を返すが、__WEB_ROOT_PATH__ プレースホルダを
 // 置換して返すようにする（複数の場所で index を返すため統一して置換処理を行う）
 app.get("*", async (req, res) => {
-  console.log(`[catch-all] パス: ${req.path}, 静的ファイル確認後のindex.html返却`);
   try {
     const indexPath = path.resolve(process.cwd(), "src/frontend/index.html");
     let html = await fs.promises.readFile(indexPath, 'utf8');
@@ -429,7 +394,7 @@ app.get("*", async (req, res) => {
     res.setHeader('Content-Type', 'text/html');
     return res.send(html);
   } catch (err) {
-    console.error('[catch-all index read error]', err);
+    logger.error('http.page.failed', { req, error: err });
     return res.status(500).send('index.html の配信に失敗しました');
   }
 });

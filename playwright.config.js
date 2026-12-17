@@ -24,8 +24,8 @@ export default defineConfig({
     /* Base URL to use in actions like `await page.goto('/')`. */
     baseURL: `http://localhost:${process.env.PORT}${process.env.WEB_ROOT_PATH}`,
 
-    /* Collect trace when retrying the failed test. See https://playwright.dev/docs/trace-viewer */
-    trace: 'on-first-retry',
+    /* Network traces can contain OAuth redirects and session cookies. */
+    trace: process.env.PLAYWRIGHT_MOCK_AUTH_TRACE === '1' ? 'on-first-retry' : 'off',
 
     /* 日本語対応 */
     locale: 'ja-JP',

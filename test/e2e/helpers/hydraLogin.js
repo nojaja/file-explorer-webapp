@@ -6,7 +6,9 @@ import { expect } from '@playwright/test';
  * @param {string} baseUrl
  */
 export async function hydraLogin(page, baseUrl /* options not used */) {
-    await page.goto(baseUrl);
+    await page.goto(baseUrl).catch(() => {
+        throw new Error('Hydra認証の開始ページを開けませんでした');
+    });
 
     // 可能ならログインボタンをクリックする（無ければフォールバック）
     try {
@@ -17,14 +19,15 @@ export async function hydraLogin(page, baseUrl /* options not used */) {
         if (await hydraLoginBtn.count() > 0) {
             await hydraLoginBtn.click();
         }
-    } catch (err) {
-        // eslint-disable-next-line no-console
-        console.warn('hydraLogin: #hydra-login-btn をクリックできませんでした。polling にフォールバックします。', err);
+    } catch {
+        console.warn('Hydraログインボタンをクリックできなかったため、認証完了を待機します');
     }
 
     // 認証完了を待つ（認証が完了するとログアウトボタンが表示される）
     const logoutBtn = page.locator('#logout-btn');
-    await expect(logoutBtn).toBeVisible({ timeout: 5000 });
+    await expect(logoutBtn).toBeVisible({ timeout: 5000 }).catch(() => {
+        throw new Error('Hydra認証完了後にログアウトボタンが表示されませんでした');
+    });
     console.log('✅ 認証完了後のホーム画面に到達');
 
 }

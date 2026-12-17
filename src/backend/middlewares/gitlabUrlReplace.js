@@ -2,6 +2,7 @@
 // ブラウザがgitlabコンテナ名で直接アクセスできないため、
 // レスポンス内のコンテナURL（gitlab:8929）をブラウザアクセス用URL（localhost:8929）に置き換える
 import { getAuthProviderConfig } from '../authProviderConfig.js';
+import { logger } from '../util/logger.js';
 
 // GitLabのURL置換用ミドルウェア
 export function gitlabUrlReplaceMiddleware(req, res, next) {
@@ -25,9 +26,8 @@ export function gitlabUrlReplaceMiddleware(req, res, next) {
     let processedUrl = url;
     // Hydra Authの置換
     if (gitlabContainerUrl && processedUrl.includes(gitlabContainerUrl)) {
-      console.log(`[gitlabUrlReplace] URLにコンテナURL検出: ${url}`);
       processedUrl = processedUrl.replace(new RegExp(gitlabContainerUrl, 'g'), gitlabBrowserUrl);
-      console.log(`[gitlabUrlReplace] 修正後URL: ${url}`);
+      logger.info('oauth.request_url.rewritten', { req, provider: 'gitlab' });
     }
 
     return processedUrl;
@@ -50,13 +50,12 @@ export function gitlabUrlReplaceMiddleware(req, res, next) {
         redirectStatus = 302; // デフォルトステータスコード
       }
       if (redirectUrl && gitlabContainerUrl && redirectUrl.includes(gitlabContainerUrl)) {
-        console.log(`[gitlabUrlReplace] リダイレクトURLにコンテナURL検出: ${redirectUrl}`);
         const modifiedUrl = redirectUrl.replace(new RegExp(gitlabContainerUrl, 'g'), gitlabBrowserUrl);
-        console.log(`[gitlabUrlReplace] 修正後リダイレクトURL: ${modifiedUrl}`);
+        logger.info('oauth.redirect_url.rewritten', { req, provider: 'gitlab' });
         return originalRedirect.call(this, redirectStatus, modifiedUrl);
       }
     } catch (err) {
-      console.error('[gitlabUrlReplace] リダイレクト処理エラー:', err);
+      logger.error('oauth.redirect_url.failed', { req, provider: 'gitlab', error: err });
     }
 
     // 元のredirect関数を呼び出す
@@ -74,8 +73,6 @@ export function gitlabUrlReplaceMiddleware(req, res, next) {
 
         // GitLabのコンテナURLをブラウザアクセス用URLに置換
         if (gitlabContainerUrl && body.includes(gitlabContainerUrl)) {
-          console.log(`[gitlabUrlReplace] レスポンスボディにコンテナURL検出`);
-
           // URLを置換
           const modifiedBody = body.replace(new RegExp(gitlabContainerUrl, 'g'), gitlabBrowserUrl);
 
@@ -84,7 +81,7 @@ export function gitlabUrlReplaceMiddleware(req, res, next) {
         }
       }
     } catch (err) {
-      console.error('[gitlabUrlReplace] 処理エラー:', err);
+      logger.error('oauth.response_url.failed', { req, provider: 'gitlab', error: err });
     }
 
     // 元のsend関数を呼び出す

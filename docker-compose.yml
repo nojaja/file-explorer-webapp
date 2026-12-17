@@ -6,6 +6,7 @@ services:
       - .env
     environment:
       - NODE_ENV=test
+      - DEBUG=
       - GITLAB_HOST_PORT=${GITLAB_HOST_PORT:-8929}
       - GITLAB_PUBLIC_URL=http://gitlab.localhost:${GITLAB_HOST_PORT:-8929}
     volumes:
@@ -50,6 +51,8 @@ services:
       - URLS_LOGIN=http://localhost:3000/console/auth/login
       - SECRETS_SYSTEM=youReallyNeedToChangeThis
       - URLS_ADMIN=http://localhost:4445/
+      - LOG_LEAK_SENSITIVE_VALUES=false
+      - LOG_REDACTION_TEXT=*****
     command:
       serve all --dev
   hydra-init:
@@ -75,16 +78,14 @@ services:
           echo 'OAuthクライアントは既に存在します'
         else
           echo 'OAuthクライアントを作成中...'
-          curl -X POST http://hydra:4445/admin/clients -H 'Content-Type: application/json' -d @/oauth-client.json
-          echo ''
+          curl --fail --silent --show-error --output /dev/null -X POST http://hydra:4445/admin/clients -H 'Content-Type: application/json' -d @/oauth-client.json || exit 1
           echo 'OAuthクライアントが正常に作成されました！'
         fi
         if curl -s http://hydra:4445/admin/clients/d92b522a-a1cb-a2f1-a39f-c0fc12b6c4e9 2>/dev/null | grep -q 'd92b522a-a1cb-a2f1-a39f-c0fc12b6c4e9'; then
           echo 'OAuthクライアントは既に存在します'
         else
           echo 'OAuthクライアントを作成中...'
-          curl -X POST http://hydra:4445/admin/clients -H 'Content-Type: application/json' -d @/oauth-client2.json
-          echo ''
+          curl --fail --silent --show-error --output /dev/null -X POST http://hydra:4445/admin/clients -H 'Content-Type: application/json' -d @/oauth-client2.json || exit 1
           echo 'OAuthクライアントが正常に作成されました！'
         fi
         echo 'Hydra初期化が完了しました！'

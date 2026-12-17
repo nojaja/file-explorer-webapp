@@ -2,6 +2,7 @@ import express from "express";
 import path from "path";
 import fs from "fs/promises";
 import { accessAuthorizationMiddleware } from "../middlewares/authMiddleware.js";
+import { logger } from "../util/logger.js";
 
 const router = express.Router();
 
@@ -10,13 +11,13 @@ import { getRootPathPhysicalDir } from "../services/listService.js";
 router.post("/", accessAuthorizationMiddleware, async (req, res) => {
   try {
     const { path: filePath, newName, rootPathId } = req.body;
-    console.log(`[RENAME API] body:`, req.body);
-
     _validateRenameInput(filePath, newName, rootPathId);
     await _performRename({ filePath, newName, rootPathId });
 
+    logger.info('file.rename.succeeded', { req, status: 200 });
     res.json({ ok: true });
   } catch (e) {
+    logger.warn('file.rename.failed', { req, status: 400 });
     res.status(400).json({ error: e.message });
   }
 });

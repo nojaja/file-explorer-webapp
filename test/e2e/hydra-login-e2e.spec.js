@@ -12,8 +12,8 @@ test.describe('Hydra OAuth認証 E2Eテスト', () => {
       await page.goto(baseUrl, { timeout: 5000 });
       // サイドバーの描画完了を待つ
       await page.waitForSelector('#sidebar-auth', { timeout: 10000 }).catch(() => { });
-    } catch (error) {
-      console.warn('警告: サーバーが起動していない可能性があります:', error.message);
+    } catch {
+      console.warn('テスト開始時にサイドバーへアクセスできませんでした');
     }
   });
 
@@ -91,9 +91,8 @@ test.describe('Hydra OAuth認証 E2Eテスト', () => {
 
       console.log('✅ Hydraログイン成功フローが完了しました！');
 
-    } catch (error) {
+    } catch {
       console.warn('⚠️ HydraサーバーまたはDockerコンテナが起動していない可能性があります');
-      console.warn('エラー詳細:', error.message);
 
       // Hydraが起動していない場合は、テストをスキップとして扱う
       test.skip(true, 'Hydraサーバーが利用できないため、このテストをスキップします');
@@ -109,8 +108,8 @@ test.describe('Hydra OAuth認証 E2Eテスト', () => {
     const match = pageContent.match(/(login_challenge.*required|不正なリクエスト|400)/i);
     if (!match) {
       // 代替としてホームが返っているケースをログ出力して許容
-      console.warn('Hydra 認証エラーハンドリング: 期待するエラーメッセージが見つかりませんでした。body=', pageContent.slice(0, 200));
-      expect(pageContent).toMatch(/ファイルエクスプローラ/);
+      console.warn('Hydra 認証エラーハンドリング: ホーム画面が返ったかを確認します');
+      expect(pageContent.includes('ファイルエクスプローラ')).toBe(true);
     } else {
       expect(match).toBeTruthy();
     }

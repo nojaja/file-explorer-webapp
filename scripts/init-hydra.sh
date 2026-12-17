@@ -24,7 +24,7 @@ if [ -z "$CLIENT_EXISTS" ]; then
         --response-types code \
         --scope openid,profile,email \
         --callbacks http://localhost:3000/console/auth/hydra/callback \
-        --token-endpoint-auth-method client_secret_post
+        --token-endpoint-auth-method client_secret_post >/dev/null 2>&1
     
     if [ $? -eq 0 ]; then
         echo "OAuthクライアントが正常に作成されました！"

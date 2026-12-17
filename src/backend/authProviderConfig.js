@@ -8,7 +8,6 @@ import * as sourceMapSupport from 'source-map-support'
 sourceMapSupport.install();
 // 認証プロバイダー設定ファイルのパス
 const CONFIG_PATH = process.env.AUTHORIZATION_PROVIDER_CONFIG_PATH || path.resolve(process.cwd(), "conf/authorization-provider-config.json");
-console.log("CONFIG_PATH",CONFIG_PATH);
 let configCache = null;
 
 function loadConfig() {

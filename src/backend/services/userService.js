@@ -70,7 +70,6 @@ export function initializeAllowedEmails() {
         allowedEmails.add(email.toLowerCase());
     });
     
-    console.log('[UserService] 許可されたEmailアドレス:', Array.from(allowedEmails));
 }
 
 /**
@@ -84,7 +83,6 @@ export function registerUser(username, email) {
   if (!userResult.ok) throw userResult.error;
   const user = userResult.value;
   users.set(user.id, user);
-  console.log('[UserService] ユーザー登録:', user);
   return {
     success: true,
     user,
@@ -115,7 +113,6 @@ export function loginUser(username, email) {
   existingUser.lastLoginAt = new Date().toISOString();
   existingUser.email = normalizedEmail;
   existingUser.username = username;
-  console.log('[UserService] ユーザーログイン:', existingUser);
   return {
     success: true,
     user: existingUser,
