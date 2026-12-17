@@ -1,6 +1,7 @@
 import fs from "fs/promises";
 import path from "path";
 import { getRootPathById, getDefaultRootPath } from "./authorizationService.js";
+import { resolveStorageDirectory, resolveStoragePath } from "./storagePath.js";
 /**
  * ROOT_PATH IDから物理パス（絶対パス）を返す
  * @param {string} rootPathId
@@ -18,11 +19,6 @@ export function getRootPathPhysicalDir(rootPathId) {
  * @param {string} rootPathId - ROOT_PATH ID（省略時はデフォルトROOT_PATH）
  * @returns {Object} - ファイル一覧とパス情報
  */
-// --- Functional Domain Modeling 型定義 ---
-/** @typedef {string & { readonly brand: 'RelPath' }} RelPath */
-/** @typedef {string & { readonly brand: 'RootPathId' }} RootPathId */
-/** @typedef {string & { readonly brand: 'AbsPath' }} AbsPath */
-
 /**
  * ファイルエントリ型
  * @typedef {Object} FileEntry
@@ -42,37 +38,7 @@ export function getRootPathPhysicalDir(rootPathId) {
  * @property {string} rootPath
  */
 
-/**
- * 成功/失敗を表すResult型
- * @template T
- * @typedef {{ ok: true, value: T } | { ok: false, error: Error }} Result
- */
-
-// --- スマートコンストラクタ: パス検証 ---
-/**
- * ROOT_PATH配下の安全な絶対パスを生成（パストラバーサル防止）
- * @param {string} ROOT_PATH
- * @param {string} relPath
- * @returns {Result<string>} 絶対パス or エラー
- */
-function createAbsPath(ROOT_PATH, relPath) {
-  const normalizedRelPath = path.normalize(relPath).replace(/^([/\\])+/, '');
-  if (normalizedRelPath.includes('..')) {
-    return { ok: false, error: new Error('不正なパス指定です。') };
-  }
-  const absPath = path.join(ROOT_PATH, normalizedRelPath);
-  const resolvedAbsPath = path.resolve(absPath);
-  const resolvedRootPath = path.resolve(ROOT_PATH);
-  if (!resolvedAbsPath.startsWith(resolvedRootPath)) {
-    return { ok: false, error: new Error('不正なパスへのアクセス。') };
-  }
-  return { ok: true, value: resolvedAbsPath };
-}
-
-// --- 純粋関数: ファイルエントリ生成 ---
-function toFileEntry(entry, stat, currentRelPath, resolvedAbsPath) {
-  // resolvedAbsPath は将来の利用のために受け取るが、現状は未使用のため void で参照しておく（lint 対策）
-  void resolvedAbsPath;
+function toFileEntry(entry, stat, currentRelPath) {
   return {
     name: entry.name,
     type: entry.isDirectory() ? 'dir' : 'file',
@@ -82,7 +48,6 @@ function toFileEntry(entry, stat, currentRelPath, resolvedAbsPath) {
   };
 }
 
-// --- ドメインサービス本体 ---
 export async function getList(relPath, rootPathId = null) {
   // ROOT_PATH IDが指定されていない場合はデフォルトを使用
   if (!rootPathId) {
@@ -100,23 +65,18 @@ export async function getList(relPath, rootPathId = null) {
     throw new Error(`ROOT_PATH ID '${rootPathId}' が見つかりません`);
   }
   
-  console.log(`[ListService] ROOT_PATH: ${ROOT_PATH}, rootPathId: ${rootPathId}, relPath: ${relPath}`);
-  
-  // relPath が undefined や null の場合を考慮して、空文字列にフォールバックする
-  const currentRelPath = relPath || "";
-  // パス検証（スマートコンストラクタ）
-  const absPathResult = createAbsPath(ROOT_PATH, currentRelPath);
-  if (!absPathResult.ok) {
-    console.error(`[SECURITY] Attempt to access path outside ROOT_PATH: relPath='${currentRelPath}'`);
-    throw absPathResult.error;
-  }
-  const resolvedAbsPath = absPathResult.value;
+  const rootDir = path.resolve(ROOT_PATH);
+  const currentRelPath = relPath ?? "";
+  const directory = resolveStoragePath(rootDir, currentRelPath);
 
   let entries;
+  let resolvedAbsPath;
   try {
+    resolvedAbsPath = await resolveStorageDirectory(rootDir, directory);
     entries = await fs.readdir(resolvedAbsPath, { withFileTypes: true });
   } catch (err) {
-    console.error(`ディレクトリ ${resolvedAbsPath} の読み取りに失敗した: ${err.message}`);
+    if (!err.code) throw err;
+    console.error(`ディレクトリ ${directory} の読み取りに失敗した: ${err.message}`);
     throw new Error(`ディレクトリ '${currentRelPath}' が見つからないか、アクセスできない。`);
   }
   const files = [];
@@ -124,12 +84,12 @@ export async function getList(relPath, rootPathId = null) {
     const entryPath = path.join(resolvedAbsPath, entry.name);
     let stat;
     try {
-      stat = await fs.stat(entryPath);
+      stat = await fs.lstat(entryPath);
     } catch (e) {
       console.warn(`ファイル/ディレクトリ ${entryPath} の情報取得に失敗し、スキップする: ${e.message}`);
       continue;
     }
-    files.push(toFileEntry(entry, stat, currentRelPath, resolvedAbsPath));
+    files.push(toFileEntry(entry, stat, currentRelPath));
   }
   files.sort((a, b) => {
     if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;

@@ -204,24 +204,27 @@ export function getUserPermissions(email, rootPathId = null) {
             canView: false,
             canDownload: false,
             canUpload: false,
-            canDelete: false
+            canDelete: false,
+            canRename: false
         };
     }
     
     const permissionLevel = getUserPermissionLevel(email, rootPathId);
     const permissions = authorizationConfig.authorization.permissions[permissionLevel];
+    const { canRename = permissionLevel === 'full' } = permissions ?? {};
     
     return {
         level: permissionLevel,
         rootPathId: rootPathId,
-        ...permissions
+        ...permissions,
+        canRename: permissions?.canView === true && canRename === true
     };
 }
 
 /**
  * ユーザーが特定ROOT_PATHで特定の操作を実行できるかチェック
  * @param {string} email - ユーザーのメールアドレス
- * @param {string} action - 操作種別 (view/download/upload/delete)
+ * @param {string} action - 操作種別 (view/download/upload/delete/rename)
  * @param {string} rootPathId - ROOT_PATH ID
  * @returns {boolean} - 実行可能かどうか
  */
@@ -237,6 +240,8 @@ export function canUserPerformAction(email, action, rootPathId = null) {
             return permissions.canUpload;
         case 'delete':
             return permissions.canDelete;
+        case 'rename':
+            return permissions.canRename;
         default:
             console.warn(`[AuthorizationService] 未知の操作: ${action}`);
             return false;

@@ -2,7 +2,7 @@
 import { getHydraUserInfo } from "../util/hydraTokenHelper.js";
 import { logger } from "../util/logger.js";
 import { isEmailAuthorized, getUserByEmail } from "../services/userService.js";
-import { canUserAccess, canUserPerformAction, getUserPermissions } from "../services/authorizationService.js";
+import { canUserAccess, canUserPerformAction, getRootPathById, getUserPermissions } from "../services/authorizationService.js";
 
 // ユーザーEmail抽出ヘルパー（モジュールスコープで共通利用）
 function _extractEmailFromReq(req) {
@@ -232,4 +232,27 @@ export async function fullAccessAuthMiddleware(req, res, next) {
         if (err) return next(err);
         await accessAuthorizationMiddleware(req, res, next);
     });
+}
+
+export function createRootPathAuthorizationMiddleware(action, resolveRootPathId) {
+    return (req, res, next) => {
+        const noAuthRequired = global.authList?.noAuthRequired === true;
+        const email = _extractEmailFromReq(req);
+        if (!noAuthRequired && (typeof email !== 'string' || !email)) {
+            logger.warn('auth.action.unauthenticated', { req, status: 401 });
+            return res.status(401).json({ error: 'Unauthorized', message: '認証情報が不正です。' });
+        }
+
+        const rootPathId = resolveRootPathId(req);
+        if (typeof rootPathId !== 'string' || !getRootPathById(rootPathId)) {
+            return res.status(400).json({ error: '有効な保存領域 ID を指定してください。' });
+        }
+        if (!noAuthRequired && canUserPerformAction(email, action, rootPathId) !== true) {
+            logger.warn('auth.action.denied', { req, status: 403 });
+            return res.status(403).json({ error: 'Forbidden', message: 'この操作は許可されていません。権限が不足しています。' });
+        }
+
+        req.authorizedRootPathId = rootPathId;
+        return next();
+    };
 }
