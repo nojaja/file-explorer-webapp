@@ -290,9 +290,21 @@ tr:hover {
 /* ファイルツールバー */
 .file-toolbar {
   display: flex;
+  flex-wrap: wrap;
   gap: 1.2rem;
   margin-bottom: 1.5rem;
   align-items: center;
+}
+
+#file-batch-controls:not([hidden]) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+#file-delete-result {
+  overflow-wrap: anywhere;
 }
 
 #file-pagination:not([hidden]) {

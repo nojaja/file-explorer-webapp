@@ -8,7 +8,7 @@ import request from 'supertest';
 import deleteRouter from '../../src/backend/routes/delete.js';
 import downloadRouter from '../../src/backend/routes/download.js';
 import { authorizationConfig, initializeAuthorization } from '../../src/backend/services/authorizationService.js';
-import { deleteFile } from '../../src/backend/services/deleteService.js';
+import { deleteFile, deleteFiles } from '../../src/backend/services/deleteService.js';
 import { downloadFile, downloadFolderZip } from '../../src/backend/services/downloadService.js';
 
 jest.mock('../../src/backend/services/deleteService.js');
@@ -18,7 +18,8 @@ const email = 'storage-user@example.test';
 const operations = [
   ['get', '/api/download/file', 'downloadOnly', downloadFile],
   ['get', '/api/download/folder', 'downloadOnly', downloadFolderZip],
-  ['delete', '/api/delete/file', 'deleteOnly', deleteFile]
+  ['delete', '/api/delete/file', 'deleteOnly', deleteFile],
+  ['post', '/api/delete/batch', 'deleteOnly', deleteFiles]
 ];
 
 let fixtureDir;
@@ -135,4 +136,13 @@ describe.each(operations)('%s %s', (method, url, allowedPermission, handler) => 
     expect(res.status).toBe(200);
     expect(res.body.rootPathId).toBe('target');
   });
+});
+
+it.each([
+  ['{', 400],
+  [JSON.stringify({ paths: ['x'.repeat(2 * 1024 * 1024)] }), 413]
+])('一括削除の不正なJSONまたは容量超過を拒否する', async (body, status) => {
+  const res = await request(app).post('/api/delete/batch').type('json').send(body);
+  expect(res.status).toBe(status);
+  expect(deleteFiles).not.toHaveBeenCalled();
 });

@@ -27,6 +27,7 @@ describe('ファイル一覧のページ分割', () => {
   let files;
   let respondToList;
   let permissions;
+  let respondToBatch;
 
   beforeEach(() => {
     FileManager._instance = null;
@@ -41,11 +42,13 @@ describe('ファイル一覧のページ分割', () => {
       json: async () => ({ rootPathId: new URL(url, location.href).searchParams.get('rootPathId'), files })
     });
     permissions = { canDelete: true };
-    jest.spyOn(global, 'fetch').mockImplementation(async url => {
+    respondToBatch = () => { throw new Error('Unexpected batch request'); };
+    jest.spyOn(global, 'fetch').mockImplementation(async (url, options) => {
       if (url.startsWith('./assets/')) {
         return { ok: true, text: async () => fs.readFileSync(`src/frontend/${url.slice(2)}`, 'utf8') };
       }
       if (url.startsWith('./api/list')) return respondToList(url);
+      if (url.startsWith('./api/delete/batch')) return respondToBatch(url, options);
       if (url.startsWith('./api/permissions')) {
         return { ok: true, json: async () => ({ permissions }) };
       }
@@ -55,6 +58,56 @@ describe('ファイル一覧のページ分割', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it('800件を1回のリクエストで削除し、部分失敗後に一覧を1回更新する', async () => {
+    const paths = files.map(file => file.path);
+    const failed = files[0];
+    let complete;
+    const pending = new Promise(resolve => { complete = resolve; });
+    respondToBatch = jest.fn(() => pending);
+    jest.spyOn(window, 'confirm').mockReturnValue(true);
+    await router.pageGen('main');
+    await manager.fetchFiles('folder');
+    button('file-select-all').click();
+    await clickPage('file-page-next');
+    expect(rows()[0].querySelector('[data-file-select]').checked).toBe(true);
+    button('file-delete-selected').click();
+    expect(button('file-delete-selected').disabled).toBe(true);
+    expect(respondToBatch).toHaveBeenCalledTimes(1);
+    const [url, options] = respondToBatch.mock.calls[0];
+    expect(new URL(url, location.href).searchParams.get('rootPathId')).toBe(root.id);
+    expect(options.method).toBe('POST');
+    expect(JSON.parse(options.body)).toEqual({ paths });
+
+    files = [failed];
+    complete({ ok: true, json: async () => ({
+      deletedCount: 799,
+      failures: [{ path: failed.path, status: 500, error: '削除できませんでした' }]
+    }) });
+    await settle();
+    expect(listCalls()).toHaveLength(2);
+    expect(rows()).toHaveLength(1);
+    expect(button('file-delete-result').textContent).toContain('799件');
+    expect(button('file-delete-result').textContent).toContain(failed.path);
+    expect(button('file-delete-result').textContent).toContain('削除できませんでした');
+  });
+
+  it('削除待ちの間にフォルダを移動した場合は移動先の一覧を更新しない', async () => {
+    let complete;
+    respondToBatch = () => new Promise(resolve => { complete = resolve; });
+    jest.spyOn(window, 'confirm').mockReturnValue(true);
+    await router.pageGen('main');
+    await manager.fetchFiles('old');
+    rows()[0].querySelector('[data-file-select]').click();
+    button('file-delete-selected').click();
+    await manager.fetchFiles('new');
+    complete({ ok: true, json: async () => ({ deletedCount: 1, failures: [] }) });
+    await settle();
+    expect(listCalls()).toHaveLength(2);
+    expect(manager.uiState.currentPath).toBe('new');
+    expect(button('file-delete-result').textContent).toBe('');
+    expect(button('file-delete-selected').disabled).toBe(true);
   });
 
   it('画面の枠を描画した後、一覧を1回取得して800件を順に8ページで表示する', async () => {

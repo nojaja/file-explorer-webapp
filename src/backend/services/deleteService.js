@@ -3,36 +3,99 @@ import fs from "fs/promises";
 import { getRootPathById } from "./authorizationService.js";
 import { resolveStorageTarget, StoragePathError } from "./storagePath.js";
 
+const MAX_BATCH_SIZE = 1000;
+const MAX_BATCH_REQUESTS = 4;
+const MAX_CONCURRENT_FILES = 8;
+const waitingForDeleteSlot = [];
+let activeBatches = 0;
+let activeFiles = 0;
+
 export async function deleteFile(req, res) {
   const relPath = req.query.path;
   if (typeof relPath !== 'string' || !relPath) {
     return res.status(400).json({ error: "path必須" });
   }
 
-  try {
-    const root = getRootPathById(req.authorizedRootPathId);
-    if (!root) return res.status(400).json({ error: "有効な保存領域 ID を指定してください。" });
+  const root = getRootPathById(req.authorizedRootPathId);
+  if (!root) return res.status(400).json({ error: "有効な保存領域 ID を指定してください。" });
 
-    const target = await resolveStorageTarget(path.resolve(root), relPath, { resolveParent: true });
-    await _removePath(target);
-    return res.json({ success: true });
-  } catch (error) {
-    if (error instanceof StoragePathError) return res.status(403).json({ error: error.message });
-    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
-      return res.status(404).json({ error: "対象が存在しません" });
-    }
-    console.error("ファイル削除中にエラー:", error);
-    return res.status(500).json({ error: "ファイル削除中にエラーが発生しました。" });
+  const failure = await _deleteTarget(path.resolve(root), relPath);
+  if (failure) return res.status(failure.status).json({ error: failure.error });
+  return res.json({ success: true });
+}
+
+export async function deleteFiles(req, res) {
+  const paths = req.body?.paths;
+  if (!Array.isArray(paths) || paths.length === 0 || paths.length > MAX_BATCH_SIZE ||
+      paths.some(item => typeof item !== 'string' || !item) || new Set(paths).size !== paths.length) {
+    return res.status(400).json({ error: '重複のないファイルパスを1〜1,000件指定してください。' });
+  }
+
+  const root = getRootPathById(req.authorizedRootPathId);
+  if (!root) return res.status(400).json({ error: '有効な保存領域 ID を指定してください。' });
+  if (activeBatches >= MAX_BATCH_REQUESTS) {
+    return res.status(503).json({ error: '一括削除が混み合っています。時間をおいて再実行してください。' });
+  }
+
+  activeBatches++;
+  try {
+    const rootDir = path.resolve(root);
+    const results = Array(paths.length);
+    let next = 0;
+    const worker = async () => {
+      while (next < paths.length) {
+        const index = next++;
+        await _acquireDeleteSlot();
+        try {
+          const failure = await _deleteTarget(rootDir, paths[index], true);
+          if (failure) results[index] = { path: paths[index], ...failure };
+        } finally {
+          _releaseDeleteSlot();
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(paths.length, MAX_CONCURRENT_FILES) }, worker));
+    const failures = results.filter(Boolean);
+    return res.json({ deletedCount: paths.length - failures.length, failures });
+  } finally {
+    activeBatches--;
   }
 }
 
-async function _removePath(p) {
-  const stat = await fs.lstat(p);
-  if (!stat.isDirectory()) {
-    await fs.unlink(p);
+async function _acquireDeleteSlot() {
+  if (activeFiles < MAX_CONCURRENT_FILES) {
+    activeFiles++;
     return;
   }
+  await new Promise(resolve => waitingForDeleteSlot.push(resolve));
+}
 
+function _releaseDeleteSlot() {
+  const next = waitingForDeleteSlot.shift();
+  // 待機中の処理へ使用中の枠を引き継ぐ。
+  if (next) next();
+  else activeFiles--;
+}
+
+async function _deleteTarget(root, relPath, filesOnly = false) {
+  try {
+    const target = await resolveStorageTarget(root, relPath, { resolveParent: true });
+    const stat = await fs.lstat(target);
+    if (!stat.isDirectory()) await fs.unlink(target);
+    else if (filesOnly) return { status: 400, error: '一括削除の対象はファイルに限ります。' };
+    else await _removeDirectory(target);
+    return null;
+  } catch (error) {
+    if (error instanceof StoragePathError) return { status: 403, error: error.message };
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') {
+      return { status: 404, error: "対象が存在しません" };
+    }
+    console.error("ファイル削除中にエラー:", error);
+    return { status: 500, error: "ファイル削除中にエラーが発生しました。" };
+  }
+}
+
+async function _removeDirectory(p) {
   // 大きいディレクトリでも配下を一括保持せず、深さ優先で順次削除する。
   const stack = [{ dirPath: p, scanned: false }];
 

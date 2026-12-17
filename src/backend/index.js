@@ -180,6 +180,7 @@ app.use(`${rootPrefix}styles`, express.static(path.join(process.cwd(), "src/styl
 
 // アップロードは本文を読み込む前に認証する。
 app.use(`${rootPrefix}api/upload`, uploadRouter);
+app.use(`${rootPrefix}api/delete`, deleteRouter);
 
 // JSONボディ
 app.use(express.json());
@@ -187,7 +188,6 @@ app.use(express.json());
 // ルーティング
 app.use(`${rootPrefix}api/list`, listRouter);
 app.use(`${rootPrefix}api/download`, downloadRouter);
-app.use(`${rootPrefix}api/delete`, deleteRouter);
 app.use(`${rootPrefix}api/rootpaths`, rootPathsRouter);
 app.use(`${rootPrefix}api/permissions`, permissionsRouter);
 app.use(`${rootPrefix}api/rename`, renameRouter);

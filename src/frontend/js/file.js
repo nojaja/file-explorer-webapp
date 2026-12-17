@@ -1,6 +1,7 @@
 import { renderTemplate } from './view.js';
 
 const FILE_PAGE_SIZE = 100;
+const MAX_DELETE_SELECTION = 1000;
 
 // --- Functional Domain Modeling 型定義 ---
 /** @typedef {string & { readonly brand: 'RootPathId' }} RootPathId */
@@ -66,6 +67,7 @@ export class FileManager {
     this.fileList = null;
     this.listRequest = null;
     this.renameTarget = null;
+    this.deleteInProgress = false;
     
     window.rootPaths = this.rootPaths;
     window.fileManager = this;
@@ -201,21 +203,22 @@ export class FileManager {
    * @param {string} path 
    */
   async fetchFiles(path = '') {
-    this.listRequest?.abort();
-    const request = new AbortController();
-    this.listRequest = request;
+    this.listRequest?.controller.abort();
+    const controller = new AbortController();
     const rootPathId = this.uiState.selectedRootPath?.id;
+    const request = { controller, path, rootPathId };
+    this.listRequest = request;
     try {
       const url = this._buildListUrl(path);
       console.log('[FileManager] fetchFiles リクエスト:', url);
 
-      const res = await fetch(url, { credentials: 'include', signal: request.signal });
+      const res = await fetch(url, { credentials: 'include', signal: controller.signal });
       if (!res.ok) throw new Error('ファイル一覧取得に失敗しました');
       const data = await res.json();
 
-      await this._applyListResponse(data, path, rootPathId, request.signal);
+      await this._applyListResponse(data, path, rootPathId, controller.signal);
     } catch (e) {
-      if (!request.signal.aborted && this.uiState.selectedRootPath?.id === rootPathId) {
+      if (!controller.signal.aborted && this.uiState.selectedRootPath?.id === rootPathId) {
         this._handleFetchFilesError(e);
       }
     } finally {
@@ -251,8 +254,13 @@ export class FileManager {
     const rootPathId = data.rootPathId ?? selectedRootPathId;
     const permissions = rootPathId ? await this.fetchUserPermissionsForRootPath(rootPathId) : null;
     const previous = this.fileList;
-    const page = previous?.rootPathId === rootPathId && previous?.path === path ? previous.page : 1;
-    const list = { files: data.files, path, rootPathId, canDelete: permissions?.canDelete ?? true };
+    const sameDirectory = previous?.rootPathId === rootPathId && previous?.path === path;
+    const page = sameDirectory ? previous.page : 1;
+    const list = {
+      files: data.files, path, rootPathId, canDelete: permissions?.canDelete ?? true,
+      selectableCount: data.files.filter(file => file.type !== 'dir').length,
+      selectedPaths: sameDirectory ? previous.selectedPaths : new Set()
+    };
     if (!await this._renderFilePage(list, page, isCurrent)) return;
 
     this.uiState.currentPath = path;
@@ -338,11 +346,34 @@ export class FileManager {
     if (!isCurrent() || !rowContainer.isConnected) return false;
 
     this.renameTarget = null;
+    this._reconcileFileSelection(list);
     this.fileList = { ...list, page };
     rowContainer.innerHTML = html;
     rowContainer.onclick = event => this._onFileRowClick(event);
+    rowContainer.onchange = event => this._onFileSelectionChange(event);
+    this._bindDeleteControls(list);
     this._updatePagination(page, pageCount, total);
     return true;
+  }
+
+  _reconcileFileSelection(list) {
+    if (this.fileList?.selectedPaths !== list.selectedPaths) {
+      document.getElementById('file-delete-result')?.replaceChildren();
+    }
+    if (list.selectedPaths.size && this.fileList?.files !== list.files) {
+      const available = new Set(list.files.filter(file => file.type !== 'dir').map(file => file.path));
+      for (const selectedPath of list.selectedPaths) {
+        if (!list.canDelete || !available.has(selectedPath)) list.selectedPaths.delete(selectedPath);
+      }
+    }
+  }
+
+  _bindDeleteControls(list) {
+    const selectAll = document.getElementById('file-select-all');
+    selectAll.onchange = () => this._selectAllFiles(selectAll.checked);
+    document.getElementById('file-delete-selected').onclick = () => this._deleteSelectedFiles();
+    document.getElementById('file-batch-controls').hidden = !list.canDelete || !list.selectableCount;
+    this._updateDeleteControls();
   }
 
   _updatePagination(page, pageCount, total) {
@@ -373,10 +404,10 @@ export class FileManager {
     const button = event.target.closest('button[data-action]');
     if (!button) return;
     const row = button.closest('tr');
-    const { files, page, path, rootPathId } = this.fileList;
+    const { path, rootPathId } = this.fileList;
     const selectedRoot = this.uiState.selectedRootPath;
     if (selectedRoot && selectedRoot.id !== rootPathId) return;
-    const file = files[(page - 1) * FILE_PAGE_SIZE + Number(row.dataset.fileIndex)];
+    const file = this._fileForRow(row);
     switch (button.dataset.action) {
       case 'open':
         this.changeDir(path ? path + '/' + file.name : file.name);
@@ -385,9 +416,123 @@ export class FileManager {
         this.deleteFile(file.path);
         break;
       case 'rename':
-        this._startRename(file, row.cells[0]);
+        if (!this.deleteInProgress) this._startRename(file, row.cells[0]);
         break;
     }
+  }
+
+  _fileForRow(row) {
+    const { files, page } = this.fileList;
+    return files[(page - 1) * FILE_PAGE_SIZE + Number(row.dataset.fileIndex)];
+  }
+
+  _onFileSelectionChange(event) {
+    const checkbox = event.target;
+    const list = this.fileList;
+    if (!checkbox.matches('[data-file-select]') || this.deleteInProgress ||
+        !list.canDelete || !this._isDisplayedList(list)) return;
+
+    const file = this._fileForRow(checkbox.closest('tr'));
+    if (checkbox.checked) list.selectedPaths.add(file.path);
+    else list.selectedPaths.delete(file.path);
+    this._updateDeleteControls();
+  }
+
+  _selectAllFiles(checked) {
+    const list = this.fileList;
+    if (this.deleteInProgress || !list.canDelete || !this._isDisplayedList(list)) return;
+    list.selectedPaths.clear();
+    if (checked) {
+      for (const file of list.files) {
+        if (file.type !== 'dir') list.selectedPaths.add(file.path);
+      }
+    }
+    this._updateDeleteControls();
+  }
+
+  _updateDeleteControls() {
+    const selectAll = document.getElementById('file-select-all');
+    if (!selectAll || !this.fileList) return;
+    const { selectedPaths, selectableCount } = this.fileList;
+    const count = selectedPaths.size;
+    const overLimit = count > MAX_DELETE_SELECTION;
+    selectAll.checked = count > 0 && count === selectableCount;
+    selectAll.indeterminate = count > 0 && count < selectableCount;
+    selectAll.disabled = this.deleteInProgress;
+    document.getElementById('file-delete-selected').disabled = !this._canDeleteSelection(this.fileList);
+    const countElement = document.getElementById('file-selection-count');
+    countElement.textContent = overLimit ? `${count}件選択中。1,000件以下に減らしてください。` : `${count}件選択中`;
+
+    for (const checkbox of document.querySelectorAll('#file-list [data-file-select]')) {
+      checkbox.checked = selectedPaths.has(this._fileForRow(checkbox.closest('tr')).path);
+      checkbox.disabled = this.deleteInProgress;
+    }
+    for (const button of document.querySelectorAll('#file-list [data-action="delete"], #file-list [data-action="rename"]')) {
+      button.disabled = this.deleteInProgress;
+    }
+  }
+
+  async _deleteSelectedFiles() {
+    const list = this.fileList;
+    if (!this._canDeleteSelection(list)) return;
+    const count = list.selectedPaths.size;
+    if (!confirm(`選択したファイル ${count}件を削除しますか？`)) return;
+
+    const result = document.getElementById('file-delete-result');
+    const isCurrent = () => result.isConnected && this._isDeleteResultCurrent(list);
+    this._cancelRename();
+    this.deleteInProgress = true;
+    this._updateDeleteControls();
+    result.textContent = `${count}件のファイルを削除中です。`;
+    try {
+      const response = await fetch(`./api/delete/batch?rootPathId=${encodeURIComponent(list.rootPathId)}`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paths: [...list.selectedPaths] })
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || '一括削除に失敗しました。');
+      if (!isCurrent()) return;
+
+      list.selectedPaths.clear();
+      for (const failure of data.failures) list.selectedPaths.add(failure.path);
+      await this.fetchFiles(list.path);
+      if (isCurrent()) this._showDeleteResult(result, data);
+    } catch (error) {
+      if (isCurrent()) result.textContent = error.message;
+    } finally {
+      this.deleteInProgress = false;
+      this._updateDeleteControls();
+    }
+  }
+
+  _canDeleteSelection(list) {
+    const count = list.selectedPaths.size;
+    return list.canDelete && !this.deleteInProgress && !this.renameTarget?.pending &&
+      count > 0 && count <= MAX_DELETE_SELECTION && this._isDeleteResultCurrent(list);
+  }
+
+  _isDeleteResultCurrent(list) {
+    const requested = this.listRequest ?? list;
+    return this._isDisplayedList(list) && this.fileList.selectedPaths === list.selectedPaths &&
+      requested.path === list.path && requested.rootPathId === list.rootPathId;
+  }
+
+  _showDeleteResult(container, { deletedCount, failures }) {
+    container.textContent = `${deletedCount}件を削除しました。`;
+    if (!failures.length) return;
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = `削除に失敗したファイル ${failures.length}件`;
+    const items = document.createElement('ul');
+    for (const failure of failures) {
+      const item = document.createElement('li');
+      item.textContent = `${failure.path} — ${failure.error}`;
+      items.append(item);
+    }
+    details.append(summary, items);
+    container.append(details);
   }
 
   _startRename(file, cell) {
@@ -428,6 +573,7 @@ export class FileManager {
       return alert('同名のファイルが既に存在します');
     }
     target.pending = true;
+    this._updateDeleteControls();
     try {
       const res = await fetch('./api/rename', {
         method: 'POST',
@@ -440,6 +586,9 @@ export class FileManager {
     } catch (error) {
       alert(error.message);
       if (this.renameTarget === target) this._cancelRename();
+    } finally {
+      target.pending = false;
+      this._updateDeleteControls();
     }
   }
 
@@ -579,6 +728,7 @@ export class FileManager {
    * @param {string} path 
    */
   async deleteFile(path) {
+    if (this.deleteInProgress) return;
     // 削除権限チェック
     if (this.uiState.userPermissions && !this.uiState.userPermissions.canDelete) {
       alert('削除権限がありません。');
@@ -630,6 +780,8 @@ export class FileManager {
     if (fileTable) fileTable.style.display = 'none';
     const pagination = document.getElementById('file-pagination');
     if (pagination) pagination.hidden = true;
+    const batchControls = document.getElementById('file-batch-controls');
+    if (batchControls) batchControls.hidden = true;
   }
 
   /**

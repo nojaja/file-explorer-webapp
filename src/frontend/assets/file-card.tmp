@@ -4,8 +4,14 @@
     <button id="parent-btn" class="icon-btn" title="親フォルダへ"><span class="material-icons">arrow_upward</span></button>
     <button id="refresh-btn" class="refresh-btn" title="リフレッシュ"><span class="material-icons">refresh</span>リフレッシュ</button>
     <button id="upload-btn" class="upload-btn"><span class="material-icons">upload</span>アップロード</button>
+    <div id="file-batch-controls" hidden>
+      <label><input id="file-select-all" type="checkbox"> すべてのファイルを選択</label>
+      <button id="file-delete-selected" type="button" disabled>選択したファイルを削除</button>
+      <span id="file-selection-count" aria-live="polite"></span>
+    </div>
   </div>
   <div id="error" class="error" style="display:none;"></div>
+  <div id="file-delete-result" role="status"></div>
     <table id="file-table" style="display:none;">
         <thead>
         <tr>
