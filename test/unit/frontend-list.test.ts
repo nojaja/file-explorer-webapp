@@ -14,6 +14,7 @@ import router from '../../src/frontend/js/router.ts';
 
 const nextPageId = 'file-page-next';
 const deleteSelectedId = 'file-delete-selected';
+const fileSelectSelector = '[data-file-select]';
 const deleteResultId = 'file-delete-result';
 const previousPageId = 'file-page-prev';
 const firstFileName = 'file-001.txt';
@@ -122,21 +123,21 @@ describe('ファイル一覧のページ分割', () => {
     expect(new URL(String(listCalls().at(-1)[0]), location.href).searchParams.get('pattern')).toBe('/var/log/**/*foo*/');
   });
 
-  it('検索結果ですべてを選択すると一致したファイルだけを削除する', async () => {
+  it('検索結果から親フォルダと配下のファイルを含めて一括削除する', async () => {
     const workspace = await filesystem.mkdtemp(path.join(os.tmpdir(), 'search-batch-delete-'));
     try {
       const primary = path.join(workspace, 'primary');
       const secondary = path.join(workspace, 'secondary');
-      const displayNames = ['2026-a/access.log', '2026-b/nested/access.log'];
-      const targets = displayNames.map(name => `logs/${name}`);
+      const folder = '2026-a/archive.log';
+      const displayNames = ['2026-a/access.log', `${folder}/child.log`, '2026-b/nested/access.log'];
+      const targets = [folder, ...displayNames].map(name => `logs/${name}`);
       const survivors = [
         path.join(primary, 'logs/2025-a/access.log'),
         path.join(primary, 'logs/2026-a/access.txt'),
-        path.join(primary, 'logs/2026-a/archive.log/keep.txt'),
         path.join(primary, displayNames[0]),
-        path.join(secondary, targets[0]),
+        path.join(secondary, targets[1]),
       ];
-      const targetFiles = targets.map(target => path.join(primary, target));
+      const targetFiles = [...targets.slice(1), `logs/${folder}/unmatched.txt`].map(target => path.join(primary, target));
       for (const file of [...targetFiles, ...survivors]) {
         await filesystem.mkdir(path.dirname(file), { recursive: true });
         await filesystem.writeFile(file, 'original');
@@ -161,28 +162,33 @@ describe('ファイル一覧のページ分割', () => {
         return Response.json(response.body, { status: response.status });
       });
       respondToBatch = batch;
-      vi.spyOn(window, 'confirm').mockReturnValue(true);
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
       await router.pageGen('main');
       await manager.fetchFiles('');
       const input = document.querySelector<HTMLInputElement>('#file-path-input');
       input.value = '/logs/2026*/**/*.log';
       input.form.requestSubmit();
-      await vi.waitFor(() => expect(rows()).toHaveLength(3));
+      await vi.waitFor(() => expect(rows()).toHaveLength(4));
       expect(rows().map(row => row.cells[1].textContent.trim())).toEqual([
-        expect.stringContaining('2026-a/archive.log'),
+        expect.stringContaining(folder),
         ...displayNames.map(name => expect.stringContaining(name)),
       ]);
 
+      const folderCheckbox = rows()[0].querySelector<HTMLInputElement>(fileSelectSelector);
+      expect(folderCheckbox).not.toBeNull();
+      folderCheckbox.click();
+      expect(button(deleteSelectedId).disabled).toBe(false);
       button('file-select-all').click();
       button(deleteSelectedId).click();
-      await vi.waitFor(() => expect(button(deleteResultId).textContent).toBe('2件を削除しました。'));
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('フォルダ内の項目も削除'));
+      await vi.waitFor(() => expect(button(deleteResultId).textContent).toBe('4件を削除しました。'));
       expect(batch).toHaveBeenCalledTimes(1);
       const [url, options] = batch.mock.calls[0];
       expect(new URL(url, location.href).searchParams.get('rootPathId')).toBe(root.id);
       expect(options.method).toBe('POST');
       expect(JSON.parse(options.body)).toEqual({ paths: targets });
-      expect(rows()).toHaveLength(1);
-      expect(rows()[0].cells[1].textContent).toContain('2026-a/archive.log');
+      expect(rows()).toHaveLength(0);
+      await expect(filesystem.lstat(path.join(primary, targets[0]))).rejects.toMatchObject({ code: 'ENOENT' });
       for (const file of targetFiles) {
         await expect(filesystem.lstat(file)).rejects.toMatchObject({ code: 'ENOENT' });
       }
@@ -205,10 +211,10 @@ describe('ファイル一覧のページ分割', () => {
     await manager.fetchFiles('folder');
     const selectAll = button('file-select-all');
     expect(selectAll.closest('th')).toBe(document.querySelector('#file-table thead th:first-child'));
-    expect(selectAll.title).toBe('すべてのファイルを選択');
+    expect(selectAll.title).toBe('すべての項目を選択');
     selectAll.click();
     await clickPage(nextPageId, manager);
-    expect(rows()[0].cells[0].querySelector<HTMLInputElement>('[data-file-select]').checked).toBe(true);
+    expect(rows()[0].cells[0].querySelector<HTMLInputElement>(fileSelectSelector).checked).toBe(true);
     const deletion = vi.spyOn(manager, '_deleteSelectedFiles');
     button(deleteSelectedId).click();
     expect(button(deleteSelectedId).disabled).toBe(true);
@@ -237,7 +243,7 @@ describe('ファイル一覧のページ分割', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     await router.pageGen('main');
     await manager.fetchFiles('old');
-    rows()[0].querySelector<HTMLInputElement>('[data-file-select]').click();
+    rows()[0].querySelector<HTMLInputElement>(fileSelectSelector).click();
     const deletion = vi.spyOn(manager, '_deleteSelectedFiles');
     button(deleteSelectedId).click();
     await manager.fetchFiles('new');

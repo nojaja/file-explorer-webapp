@@ -5,10 +5,13 @@ import { resolveStorageTarget, StoragePathError } from './storagePath.ts';
 
 const MAX_BATCH_SIZE = 1000;
 const MAX_BATCH_REQUESTS = 4;
-const MAX_CONCURRENT_FILES = 8;
+const MAX_CONCURRENT_DELETIONS = 8;
+type DeleteFailure = { status: number; error: string };
+type BatchDeleteFailure = DeleteFailure & { path: string };
+
 const waitingForDeleteSlot = [];
 let activeBatches = 0;
-let activeFiles = 0;
+let activeDeletions = 0;
 
 /**
  * 要求されたファイルまたはフォルダーを認可済みの保存領域から削除する。
@@ -31,7 +34,7 @@ export async function deleteFile(req, res) {
 }
 
 /**
- * 一括削除の入力を検証し、各ファイルの成功と失敗を同じ応答で返す。
+ * 一括削除の入力を検証し、各項目の成功と失敗を同じ応答で返す。
  * @param req HTTP リクエスト
  * @param res HTTP 応答
  * @returns 一括削除の処理結果を含む Express の応答
@@ -45,7 +48,7 @@ export async function deleteFiles(req, res) {
     paths.some((item) => typeof item !== 'string' || !item) ||
     new Set(paths).size !== paths.length
   ) {
-    return res.status(400).json({ error: '重複のないファイルパスを1〜1,000件指定してください。' });
+    return res.status(400).json({ error: '重複のないパスを1〜1,000件指定してください。' });
   }
 
   const root = getRootPathById(req.authorizedRootPathId);
@@ -57,21 +60,10 @@ export async function deleteFiles(req, res) {
   activeBatches++;
   try {
     const rootDir = path.resolve(root);
-    const results = Array(paths.length);
-    let next = 0;
-    const worker = async () => {
-      while (next < paths.length) {
-        const index = next++;
-        await _acquireDeleteSlot();
-        try {
-          const failure = await _deleteTarget(rootDir, paths[index], true);
-          if (failure) results[index] = { path: paths[index], ...failure };
-        } finally {
-          _releaseDeleteSlot();
-        }
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(paths.length, MAX_CONCURRENT_FILES) }, worker));
+    const results = Array<BatchDeleteFailure>(paths.length);
+    for (const indexes of _groupByDepth(rootDir, paths)) {
+      await _deleteBatchGroup(rootDir, paths, indexes, results);
+    }
     const failures = results.filter(Boolean);
     return res.json({ deletedCount: paths.length - failures.length, failures });
   } finally {
@@ -79,10 +71,51 @@ export async function deleteFiles(req, res) {
   }
 }
 
+/**
+ * 親フォルダーの再帰削除と配下の項目の削除が競合しないよう、深い階層のグループから返す。
+ * @param root 保存領域の基準パス
+ * @param paths 要求された相対パス
+ * @returns 階層ごとにまとめた入力位置
+ */
+function _groupByDepth(root: string, paths: string[]) {
+  const byDepth = new Map<number, number[]>();
+  for (const [index, relativePath] of paths.entries()) {
+    const depth = path.resolve(root, `.${path.sep}${relativePath}`).split(path.sep).length;
+    const indexes = byDepth.get(depth) ?? [];
+    indexes.push(index);
+    byDepth.set(depth, indexes);
+  }
+  return [...byDepth.entries()].sort(([a], [b]) => b - a).map(([, indexes]) => indexes);
+}
+
+/**
+ * 同じ階層の対象を並行して削除し、失敗を元の入力位置に記録する。
+ * @param root 保存領域の基準パス
+ * @param paths 要求された相対パス
+ * @param indexes この階層で処理する入力位置
+ * @param results 各入力位置の失敗を記録する配列
+ */
+async function _deleteBatchGroup(root: string, paths: string[], indexes: number[], results: BatchDeleteFailure[]) {
+  let next = 0;
+  const worker = async () => {
+    while (next < indexes.length) {
+      const index = indexes[next++];
+      await _acquireDeleteSlot();
+      try {
+        const failure = await _deleteTarget(root, paths[index]);
+        if (failure) results[index] = { path: paths[index], ...failure };
+      } finally {
+        _releaseDeleteSlot();
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(indexes.length, MAX_CONCURRENT_DELETIONS) }, worker));
+}
+
 /** 同時に走る削除処理の上限を守るため、空いている実行枠を待つ。 */
 async function _acquireDeleteSlot() {
-  if (activeFiles < MAX_CONCURRENT_FILES) {
-    activeFiles++;
+  if (activeDeletions < MAX_CONCURRENT_DELETIONS) {
+    activeDeletions++;
     return;
   }
   await new Promise((resolve) => waitingForDeleteSlot.push(resolve));
@@ -93,22 +126,20 @@ function _releaseDeleteSlot() {
   const next = waitingForDeleteSlot.shift();
   // 待機中の処理へ使用中の枠を引き継ぐ。
   if (next) next();
-  else activeFiles--;
+  else activeDeletions--;
 }
 
 /**
- * 削除対象を保存領域内に解決し、操作に応じて許可された種類だけを削除する。
+ * 削除対象を保存領域内に解決し、ファイルまたはフォルダーを削除する。
  * @param root 保存領域の基準パス
  * @param relPath 保存領域からの相対パス
- * @param filesOnly 操作対象をファイルに限定するかどうか
  * @returns 削除に失敗した場合のエラー情報。成功時は null
  */
-async function _deleteTarget(root, relPath, filesOnly = false) {
+async function _deleteTarget(root: string, relPath: string): Promise<DeleteFailure | null> {
   try {
     const target = await resolveStorageTarget(root, relPath, { resolveParent: true });
     const stat = await fs.lstat(target);
     if (!stat.isDirectory()) await fs.unlink(target);
-    else if (filesOnly) return { status: 400, error: '一括削除の対象はファイルに限ります。' };
     else await _removeDirectory(target);
     return null;
   } catch (error) {

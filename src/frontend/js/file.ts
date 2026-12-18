@@ -33,7 +33,7 @@ type UIState = {
 };
 type ListResponse = { rootPathId?: string; path?: string; files: FileEntry[] };
 type Directory = { path: string; pattern?: string; rootPathId: string; canDelete: boolean };
-type FileListState = Directory & { files: FileEntry[]; selectableCount: number; selectedPaths: Set<string> };
+type FileListState = Directory & { files: FileEntry[]; selectedPaths: Set<string> };
 type ListRequest = { controller: AbortController; rootPathId?: string; path: string; pattern?: string };
 type RenameTarget = {
   file: FileEntry;
@@ -355,7 +355,6 @@ export class FileManager {
     const list = {
       ...directory,
       files,
-      selectableCount: files.filter((file) => file.type !== 'dir').length,
       selectedPaths: sameDirectory ? previous.selectedPaths : new Set<string>(),
     };
     return { list, page: sameDirectory ? previous.page : 1 };
@@ -463,7 +462,7 @@ export class FileManager {
   }
 
   /**
-   * 更新後の一覧に残っているファイルだけを選択状態に保持する。
+   * 更新後の一覧に残っている項目だけを選択状態に保持する。
    * @param list 画面のファイル一覧状態
    */
   _reconcileFileSelection(list: FileListState) {
@@ -471,7 +470,7 @@ export class FileManager {
       document.getElementById('file-delete-result')?.replaceChildren();
     }
     if (list.selectedPaths.size && this.fileList?.files !== list.files) {
-      const available = new Set(list.files.filter((file) => file.type !== 'dir').map((file) => file.path));
+      const available = new Set(list.files.map((file) => file.path));
       for (const selectedPath of list.selectedPaths) {
         if (!list.canDelete || !available.has(selectedPath)) list.selectedPaths.delete(selectedPath);
       }
@@ -486,7 +485,7 @@ export class FileManager {
     const selectAll = document.getElementById('file-select-all') as HTMLInputElement;
     selectAll.onchange = () => this._selectAllFiles(selectAll.checked);
     document.getElementById('file-delete-selected').onclick = () => this._deleteSelectedFiles();
-    const hideBatchControls = !list.canDelete || !list.selectableCount;
+    const hideBatchControls = !list.canDelete || !list.files.length;
     selectAll.hidden = hideBatchControls;
     document.getElementById('file-batch-controls').hidden = hideBatchControls;
     this._updateDeleteControls();
@@ -585,7 +584,7 @@ export class FileManager {
   }
 
   /**
-   * 選択できるファイルをページに関係なくまとめて選択または解除する。
+   * 一覧の項目をページに関係なくまとめて選択または解除する。
    * @param checked チェックボックスの状態
    */
   _selectAllFiles(checked: boolean) {
@@ -594,7 +593,7 @@ export class FileManager {
     list.selectedPaths.clear();
     if (checked) {
       for (const file of list.files) {
-        if (file.type !== 'dir') list.selectedPaths.add(file.path);
+        list.selectedPaths.add(file.path);
       }
     }
     this._updateDeleteControls();
@@ -604,11 +603,11 @@ export class FileManager {
   _updateDeleteControls() {
     const selectAll = document.getElementById('file-select-all') as HTMLInputElement;
     if (!selectAll || !this.fileList) return;
-    const { selectedPaths, selectableCount } = this.fileList;
+    const { selectedPaths, files } = this.fileList;
     const count = selectedPaths.size;
     const overLimit = count > MAX_DELETE_SELECTION;
-    selectAll.checked = count > 0 && count === selectableCount;
-    selectAll.indeterminate = count > 0 && count < selectableCount;
+    selectAll.checked = count > 0 && count === files.length;
+    selectAll.indeterminate = count > 0 && count < files.length;
     selectAll.disabled = this.deleteInProgress;
     const deleteSelected = document.getElementById('file-delete-selected') as HTMLButtonElement;
     deleteSelected.disabled = !this._canDeleteSelection(this.fileList);
@@ -628,19 +627,19 @@ export class FileManager {
     }
   }
 
-  /** 選択したファイルの一括削除を実行し、完了後に一覧と結果を更新する。 */
+  /** 選択した項目の一括削除を実行し、完了後に一覧と結果を更新する。 */
   async _deleteSelectedFiles() {
     const list = this.fileList;
     if (!this._canDeleteSelection(list)) return;
     const count = list.selectedPaths.size;
-    if (!confirm(`選択したファイル ${count}件を削除しますか？`)) return;
+    if (!confirm(`選択した項目 ${count}件を削除しますか？\nフォルダ内の項目も削除されます。`)) return;
 
     const result = document.getElementById('file-delete-result');
     const isCurrent = () => result.isConnected && this._isCurrentList(list);
     this._cancelRename();
     this.deleteInProgress = true;
     this._updateDeleteControls();
-    result.textContent = `${count}件のファイルを削除中です。`;
+    result.textContent = `${count}件の項目を削除中です。`;
     try {
       const response = await fetch(`./api/delete/batch?rootPathId=${encodeURIComponent(list.rootPathId)}`, {
         method: 'POST',
@@ -709,7 +708,7 @@ export class FileManager {
     if (!failures.length) return;
     const details = document.createElement('details');
     const summary = document.createElement('summary');
-    summary.textContent = `削除に失敗したファイル ${failures.length}件`;
+    summary.textContent = `削除に失敗した項目 ${failures.length}件`;
     const items = document.createElement('ul');
     for (const failure of failures) {
       const item = document.createElement('li');

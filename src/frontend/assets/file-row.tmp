@@ -2,9 +2,7 @@
 <tr data-file-index="{{@index}}">
   <td class="file-select-cell">
     {{#if ../canDelete}}
-      {{#unless isDir}}
-        <input type="checkbox" data-file-select aria-label="{{name}} を選択">
-      {{/unless}}
+      <input type="checkbox" data-file-select aria-label="{{name}} を選択">
     {{/if}}
   </td>
   <td>

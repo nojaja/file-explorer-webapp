@@ -98,22 +98,25 @@ describe('deleteService', () => {
     }
   }, 15000);
 
-  it('削除できるファイルを削除し、失敗したパスと理由を入力順で返す', async () => {
+  it('ファイルとフォルダをまとめて削除し、失敗したパスと理由を入力順で返す', async () => {
     const target = path.join(testDir, 'batch-ok.txt');
+    const folder = path.join(testDir, batchFolder);
+    const nested = path.join(folder, 'nested');
     await fs.writeFile(target, 'delete');
-    await fs.mkdir(path.join(testDir, batchFolder));
-    req.body = { paths: ['batch-ok.txt', 'batch-missing.txt', '../outside', batchFolder] };
+    await fs.mkdir(nested, { recursive: true });
+    await fs.writeFile(path.join(nested, 'child.txt'), 'delete');
+    req.body = { paths: [batchFolder, 'batch-missing.txt', 'batch-ok.txt', '../outside'] };
     await deleteService.deleteFiles(req, res);
     expect(res.json).toHaveBeenCalledWith({
-      deletedCount: 1,
+      deletedCount: 2,
       failures: [
         { path: 'batch-missing.txt', status: 404, error: expect.any(String) },
-        { path: '../outside', status: 403, error: expect.any(String) },
-        { path: batchFolder, status: 400, error: expect.any(String) }
+        { path: '../outside', status: 403, error: expect.any(String) }
       ]
     });
-    await expect(fs.lstat(target)).rejects.toMatchObject({ code: 'ENOENT' });
-    expect((await fs.lstat(path.join(testDir, batchFolder))).isDirectory()).toBe(true);
+    const remaining = await fs.readdir(testDir);
+    expect(remaining).not.toContain(batchFolder);
+    expect(remaining).not.toContain(path.basename(target));
   });
 
   it.each([

@@ -12,7 +12,7 @@
     <button id="refresh-btn" class="file-toolbar-button" title="リフレッシュ"><span class="material-icons">refresh</span>リフレッシュ</button>
     <button id="upload-btn" class="file-toolbar-button"><span class="material-icons">upload</span>アップロード</button>
     <div id="file-batch-controls" hidden>
-      <button id="file-delete-selected" class="file-toolbar-button" type="button" disabled>選択したファイルを削除</button>
+      <button id="file-delete-selected" class="file-toolbar-button" type="button" disabled>選択した項目を削除</button>
       <span id="file-selection-count" aria-live="polite"></span>
     </div>
   </div>
@@ -22,7 +22,7 @@
     <table id="file-table" style="display:none;">
         <thead>
         <tr>
-            <th class="file-select-cell" scope="col"><input id="file-select-all" type="checkbox" title="すべてのファイルを選択" hidden></th>
+            <th class="file-select-cell" scope="col"><input id="file-select-all" type="checkbox" title="すべての項目を選択" hidden></th>
             <th>名前</th>
             <th>種類</th>
             <th>サイズ</th>
