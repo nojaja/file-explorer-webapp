@@ -144,5 +144,6 @@ dist
 /doc
 /test-results
 /build
+/sea-prep.blob
 /conf/authorization-provider-config.json
 data/*

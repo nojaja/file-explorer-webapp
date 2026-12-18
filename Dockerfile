@@ -1,31 +1,21 @@
 # ---- ビルドステージ ----
 FROM node:24-alpine AS builder
 WORKDIR /app
-# 設定ファイルと依存関係をコピー
-COPY package.json package-lock.json webpack.backend.config.js sea-config.json ./
-# ソースコードをコピー
+COPY package.json package-lock.json vite.frontend.config.ts vite.backend.config.ts tsconfig.json sea-config.json ./
+RUN npm ci --ignore-scripts --no-audit
 COPY src/ ./src/
 COPY conf/ ./conf/
-# 依存関係をインストール
-# package-lock.json と package.json が同期していない CI 環境向けに
-# ビルドでは npm install を使う（最小変更でビルドを通す）
-RUN npm install
-# postjectとwebpack-cliをグローバルインストール
-RUN npm install -g postject webpack webpack-cli
-# バックエンドをビルドしてバンドル（CommonJS）
-RUN webpack --config webpack.backend.config.js
-# フロントエンドをビルドしてバンドル（UMD）
-COPY webpack.frontend.config.js ./
-RUN webpack --config webpack.frontend.config.js
+RUN test -f conf/authorization-provider-config.json || cp conf/authorization-provider-config.example.json conf/authorization-provider-config.json
+RUN npm run build
 # 証明書・ツールを追加（定義ファイル取得用にcurlを含む）
 RUN apk add --no-cache ca-certificates coreutils curl
 # scratch イメージでアップロードの一時領域を使えるようにする
 RUN mkdir -p /runtime-root && mkdir -m 1777 /runtime-root/tmp
 
 # SEA (Single Executable Application) の生成
-RUN node --experimental-sea-config sea-config.json
+RUN npm run build:sea
 RUN cp $(which node) app.bin
-RUN postject app.bin NODE_SEA_BLOB sea-prep.blob --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2
+RUN ./node_modules/.bin/postject app.bin NODE_SEA_BLOB sea-prep.blob --sentinel-fuse NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2
 
 # ---- ランタイムステージ ----
 FROM scratch

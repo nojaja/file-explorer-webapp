@@ -18,6 +18,12 @@
 npm ci --ignore-scripts
 ```
 
+## 開発とテスト
+
+- `npm run build` で Vite がブラウザー用の `dist/frontend.bundle.js` と Node.js 用の `build/bundle.cjs` を生成します。ローカル起動はビルド後に `npm run start:local` を実行します。
+- `npm test` で Vitest の単体テスト、`npm run qa` でカバレッジを含む品質チェックを実行します。稼働中のアプリと OAuth を使う API 統合テストは `npm run test:integration` です。
+- ブラウザー E2E は `npx playwright install` の後に `npm run test:e2e` を実行します。Vitest が Playwright 経由で Chromium、Firefox、WebKit を起動します。`npm run test:e2e -- --project chromium` でブラウザーを指定できます。E2E と API 統合テストで既存サーバーを使う場合は `E2E_BASE_URL` と `WEB_ROOT_PATH` を設定します。
+
 ## 環境変数
 - .env.example を参照
 

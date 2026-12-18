@@ -7,7 +7,7 @@ import { defineConfig } from '@mizchi/mutator';
  * テストコードのアサーション品質（Killed / Survived）を検証する。
  */
 export default defineConfig({
-  include: ['src/**/*.{ts,tsx,js,jsx}'],
+  include: ['src/**/*.ts'],
   exclude: ['src/**/*.d.ts', 'src/**/*.test.{ts,tsx}', 'src/**/*.spec.{ts,tsx}'],
   reporters: ['text', 'json'],
   // 標準品質ゲート: 100% 未満で失敗（low: 100, high: 100, break: 100）
@@ -17,6 +17,6 @@ export default defineConfig({
     break: 100,
   },
   // 計測下で長時間テストがタイムアウトしないよう、タイムアウトを延ばした mutator 専用設定を使う
-  runner: 'jest',
-  jestConfig: 'jest.mutator.config.js',
+  runner: 'vitest',
+  vitestConfig: 'vitest.mutator.config.ts',
 });
