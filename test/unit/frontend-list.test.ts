@@ -18,6 +18,7 @@ const fileSelectSelector = '[data-file-select]';
 const deleteResultId = 'file-delete-result';
 const previousPageId = 'file-page-prev';
 const firstFileName = 'file-001.txt';
+const searchStatusId = 'file-search-status';
 
 const root = { id: 'root A', name: 'Root A' };
 
@@ -108,6 +109,7 @@ describe('ファイル一覧のページ分割', () => {
     input.form.requestSubmit();
     await vi.waitFor(() => expect(rows()[0].cells[1].textContent).toContain(name));
     expect(input.value).toBe(pattern);
+    expect(document.getElementById(searchStatusId).textContent).toBe(`検索結果 ${pattern}（1件）`);
     expect(manager.uiState.currentPath).toBe('var/log');
     const download = rows()[0].querySelector<HTMLAnchorElement>('.download-link');
     expect(new URL(download.href).searchParams.get('path')).toBe(path);
@@ -115,12 +117,41 @@ describe('ファイル一覧のページ分割', () => {
     expect(new URL(String(listCalls().at(-1)[0]), location.href).searchParams.get('pattern')).toBe(pattern);
     document.querySelector<HTMLButtonElement>('#breadcrumb .current').click();
     await vi.waitFor(() => expect(input.value).toBe('/var/log'));
+    expect(document.getElementById(searchStatusId).textContent).toBe('');
     expect(new URL(String(listCalls().at(-1)[0]), location.href).searchParams.has('pattern')).toBe(false);
 
     input.value = '**/*foo*/';
     input.form.requestSubmit();
     await vi.waitFor(() => expect(input.value).toBe('/var/log/**/*foo*/'));
     expect(new URL(String(listCalls().at(-1)[0]), location.href).searchParams.get('pattern')).toBe('/var/log/**/*foo*/');
+  });
+
+  it.each([200, 400])('検索完了まで一覧と再送信を抑止し、応答後に操作を戻す (%s)', async (statusCode) => {
+    await router.pageGen('main');
+    await manager.fetchFiles('');
+    const response = Promise.withResolvers<Response>();
+    respondToList = () => response.promise;
+    const input = document.querySelector<HTMLInputElement>('#file-path-input');
+    const results = document.getElementById('file-results');
+    const status = document.getElementById(searchStatusId);
+    const submit = button('file-path-submit');
+    const pattern = '/**/2026*/';
+    input.value = pattern;
+    input.form.requestSubmit();
+    expect(submit.disabled).toBe(true);
+    expect(results.hidden).toBe(true);
+    expect(status.textContent).toBe(`検索中… ${pattern}`);
+    input.form.requestSubmit();
+    expect(listCalls()).toHaveLength(2);
+
+    const error = '検索範囲が上限を超えました。';
+    response.resolve(Response.json(statusCode === 200 ? { files: [] } : { error }, { status: statusCode }));
+    await vi.waitFor(() => expect(submit.disabled).toBe(false));
+    expect(results.hidden).toBe(false);
+    expect(status.textContent).toBe(
+      statusCode === 200 ? `検索結果 ${pattern}（0件） 一致する項目がありません。` : '',
+    );
+    expect(document.getElementById('error').textContent).toBe(statusCode === 400 ? error : '');
   });
 
   it('検索結果から親フォルダと配下のファイルを含めて一括削除する', async () => {

@@ -1,14 +1,15 @@
 import type { Stats } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { toFileEntry } from './fileEntry.ts';
 import { isPathWithinRoot, isValidWindowsName, resolveStoragePath, StoragePathError } from './storagePath.ts';
 
 const MAX_PATTERN_LENGTH = 4096;
 const MAX_PATTERN_DEPTH = 32;
 const MAX_VISITED_ENTRIES = 100_000;
-const MAX_MATCHES = 10_000;
+const MAX_MATCHES = 50_000;
+const SEARCH_CONCURRENCY = 4;
 
-type Match = { name: string; path: string; stat: Stats };
 type PathPart = (name: string) => boolean;
 type Pattern = (PathPart | null)[];
 type Search = {
@@ -17,9 +18,10 @@ type Search = {
   pattern: Pattern;
   directoriesOnly: boolean;
   visited: number;
-  matches: Match[];
+  files: ReturnType<typeof toFileEntry>[];
+  signal: AbortSignal;
 };
-type PendingDirectory = { directory: string; positions: Set<number> };
+type SearchEntry = { candidate: string; matches: boolean; descend: boolean; positions: Set<number> };
 
 /**
  * 検索パターンの単一要素がパスとして使用できるかを確認する。
@@ -132,58 +134,90 @@ async function resolveSearchBase(root: string, parts: string[]) {
 }
 
 /**
- * 一致した通常ファイルまたはディレクトリを、操作用のパスとともに記録する。
- * @param search 検索中の保存領域と結果
- * @param candidate 一致した項目の絶対パス
+ * 照合中のディレクトリから、条件に一致する項目か次に走査する項目を順に取り出す。
+ * @param search 走査件数と照合パターン
+ * @param directory 実パスを検証済みのディレクトリ
+ * @param positions 未完了の照合位置
+ * @yields 一致または走査の候補
  */
-async function addMatch(search: Search, candidate: string) {
-  const stat = await fs.lstat(candidate);
-  if (!(stat.isDirectory() || (!search.directoriesOnly && stat.isFile()))) return;
-  if (!(await isDirectPath(search.root, candidate))) return;
-  if (search.matches.length >= MAX_MATCHES) throw new StoragePathError('検索結果が上限を超えました。');
-  search.matches.push({
-    name: path.relative(search.base, candidate).split(path.sep).join('/'),
-    path: path.relative(search.root, candidate).split(path.sep).join('/'),
-    stat,
-  });
-}
-
-/**
- * 現在の階層を走査し、未完了の照合位置を持つディレクトリを次の走査に追加する。
- * @param search 走査件数と結果を保持する検索状態
- * @param current 現在のディレクトリと照合位置
- * @param pending 走査を待つディレクトリ
- */
-async function scanDirectory(search: Search, current: PendingDirectory, pending: PendingDirectory[]) {
-  const { directory, positions } = current;
+async function* scanDirectory(search: Search, directory: string, positions: Set<number>) {
+  search.signal.throwIfAborted();
   const entries = await fs.opendir(directory);
-  for await (const entry of entries) {
-    if (++search.visited > MAX_VISITED_ENTRIES) throw new StoragePathError('検索範囲が上限を超えました。');
-    if (entry.isSymbolicLink()) continue;
-    const next = matchName(search.pattern, positions, entry.name);
-    const candidate = path.join(directory, entry.name);
-    if (next.delete(search.pattern.length)) await addMatch(search, candidate).catch(ignoreMissingEntry);
-    if (next.size > 0 && entry.isDirectory()) pending.push({ directory: candidate, positions: next });
+  try {
+    for (let entry = await entries.read(); entry; entry = await entries.read()) {
+      search.signal.throwIfAborted();
+      if (++search.visited > MAX_VISITED_ENTRIES) throw new StoragePathError('検索範囲が上限を超えました。');
+      const isDirectory = entry.isDirectory();
+      if (!(isDirectory || (!search.directoriesOnly && entry.isFile()))) continue;
+      const next = matchName(search.pattern, positions, entry.name);
+      const matches = next.delete(search.pattern.length);
+      const descend = isDirectory && next.size > 0;
+      if (matches || descend) yield { candidate: path.join(directory, entry.name), matches, descend, positions: next };
+    }
+  } finally {
+    await entries.close();
   }
 }
 
 /**
- * ディレクトリを1つずつ開き、複数の照合経路をまとめて処理する。
+ * 一致した項目のメタデータを API の形式で保存する。
+ * @param search 保存領域と結果
+ * @param candidate 項目の絶対パス
+ * @param stat 項目のメタデータ
+ */
+function addMatch(search: Search, candidate: string, stat: Stats) {
+  if (!(stat.isDirectory() || (!search.directoriesOnly && stat.isFile()))) return;
+  if (search.files.length >= MAX_MATCHES) throw new StoragePathError('検索結果が上限を超えました。');
+  const name = path.relative(search.base, candidate).split(path.sep).join('/');
+  const filePath = search.base === search.root ? name : path.relative(search.root, candidate).split(path.sep).join('/');
+  search.files.push(toFileEntry(name, stat, stat, filePath));
+}
+
+/**
+ * 項目を検証し、走査する枝はその場で深さ優先に処理する。
+ * @param search 検索条件と結果
+ * @param entry 照合で見つかった項目
+ */
+async function visitEntry(search: Search, entry: SearchEntry) {
+  search.signal.throwIfAborted();
+  const { candidate, matches, descend, positions } = entry;
+  const stat = matches ? await fs.lstat(candidate) : undefined;
+  if (stat?.isSymbolicLink() || !(await isDirectPath(search.root, candidate))) return;
+  if (stat) addMatch(search, candidate, stat);
+  if (!descend || (stat && !stat.isDirectory())) return;
+  for await (const child of scanDirectory(search, candidate, positions)) {
+    await visitEntry(search, child).catch(ignoreMissingEntry);
+  }
+}
+
+/**
+ * 検索起点の候補を一定数ずつ並行処理し、走査待ちの枝をため込まない。
  * @param search 検索条件と結果を保持する検索状態
  */
 async function walk(search: Search) {
   const positions = new Set<number>();
   includePosition(search.pattern, positions, 0);
-  const pending: PendingDirectory[] = [];
   if (!(await isDirectPath(search.root, search.base))) {
     throw new StoragePathError('検索起点にアクセスできません。');
   }
-  await scanDirectory(search, { directory: search.base, positions }, pending);
-  for (let current = pending.pop(); current; current = pending.pop()) {
-    const isDirect = await isDirectPath(search.root, current.directory).catch(ignoreMissingEntry);
-    if (!isDirect) continue;
-    await scanDirectory(search, current, pending).catch(ignoreMissingEntry);
+  const stop = new AbortController();
+  search.signal = AbortSignal.any([search.signal, stop.signal]);
+  const pending: Promise<void>[] = [];
+  try {
+    for await (const entry of scanDirectory(search, search.base, positions)) {
+      pending.push(
+        visitEntry(search, entry)
+          .catch(ignoreMissingEntry)
+          .catch((error) => stop.abort(error)),
+      );
+      if (pending.length < SEARCH_CONCURRENCY) continue;
+      await Promise.all(pending);
+      pending.length = 0;
+    }
+  } finally {
+    await Promise.all(pending);
   }
+  search.signal.throwIfAborted();
 }
 
 /**
@@ -198,19 +232,22 @@ function ignoreMissingEntry(error: NodeJS.ErrnoException) {
  * 認可済みの保存領域でパスを照合し、検索起点と一致項目を返す。
  * @param rootDir 保存領域の絶対パス
  * @param pattern 保存領域内の検索パターン
+ * @param signal 検索の中断通知
  * @returns 検索起点の相対パスと一致項目
  */
-export async function findStorageEntries(rootDir: string, pattern: string) {
+export async function findStorageEntries(rootDir: string, pattern: string, signal = new AbortController().signal) {
   const { parts, firstWildcard, directoriesOnly } = parsePattern(pattern);
   const prefix = parts.slice(0, firstWildcard);
   try {
+    signal.throwIfAborted();
     const root = await fs.realpath(rootDir);
     const base = await resolveSearchBase(root, prefix);
     const matchers = parts.slice(firstWildcard).map((part) => (part === '**' ? null : compilePart(part)));
-    const search: Search = { root, base, pattern: matchers, directoriesOnly, visited: 0, matches: [] };
+    const search: Search = { root, base, pattern: matchers, directoriesOnly, visited: 0, files: [], signal };
     await walk(search);
-    return { path: prefix.join('/'), matches: search.matches };
+    return { path: prefix.join('/'), files: search.files };
   } catch (error) {
+    signal.throwIfAborted();
     if (error instanceof StoragePathError) throw error;
     throw new StoragePathError('検索対象のディレクトリを読み取れません。', { cause: error });
   }

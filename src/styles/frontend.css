@@ -204,6 +204,12 @@ tr:hover {
   min-width: 0;
 }
 
+#file-search-status:not(:empty) {
+  margin: 0.75em 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 .breadcrumb-item {
   border: 0;
   background: transparent;

@@ -4,41 +4,43 @@
     <form id="file-path-form" class="file-path-form">
       <label for="file-path-input">ファイルパス</label>
       <input id="file-path-input" type="text" value="/" placeholder="/var/log/*/access.log" spellcheck="false">
-      <button class="file-toolbar-button" type="submit">移動・検索</button>
+      <button id="file-path-submit" class="file-toolbar-button" type="submit">移動・検索</button>
     </form>
   </nav>
-  <div id="file-toolbar" class="file-toolbar">
-    <button id="parent-btn" class="icon-btn" title="親フォルダへ"><span class="material-icons">arrow_upward</span></button>
-    <button id="refresh-btn" class="file-toolbar-button" title="リフレッシュ"><span class="material-icons">refresh</span>リフレッシュ</button>
-    <button id="upload-btn" class="file-toolbar-button"><span class="material-icons">upload</span>アップロード</button>
-    <div id="file-batch-controls" hidden>
-      <button id="file-delete-selected" class="file-toolbar-button" type="button" disabled>選択した項目を削除</button>
-      <span id="file-selection-count" aria-live="polite"></span>
-    </div>
-  </div>
   <div id="error" class="error" style="display:none;"></div>
-  <div id="file-delete-result" role="status"></div>
-  <div id="file-search-status" role="status" hidden></div>
+  <div id="file-search-status" role="status"></div>
+  <div id="file-results">
+    <div id="file-toolbar" class="file-toolbar">
+      <button id="parent-btn" class="icon-btn" title="親フォルダへ"><span class="material-icons">arrow_upward</span></button>
+      <button id="refresh-btn" class="file-toolbar-button" title="リフレッシュ"><span class="material-icons">refresh</span>リフレッシュ</button>
+      <button id="upload-btn" class="file-toolbar-button"><span class="material-icons">upload</span>アップロード</button>
+      <div id="file-batch-controls" hidden>
+        <button id="file-delete-selected" class="file-toolbar-button" type="button" disabled>選択した項目を削除</button>
+        <span id="file-selection-count" aria-live="polite"></span>
+      </div>
+    </div>
+    <div id="file-delete-result" role="status"></div>
     <table id="file-table" style="display:none;">
-        <thead>
+      <thead>
         <tr>
-            <th class="file-select-cell" scope="col"><input id="file-select-all" type="checkbox" title="すべての項目を選択" hidden></th>
-            <th>名前</th>
-            <th>種類</th>
-            <th>サイズ</th>
-            <th>更新日時</th>
-            <th>操作</th>
+          <th class="file-select-cell" scope="col"><input id="file-select-all" type="checkbox" title="すべての項目を選択" hidden></th>
+          <th>名前</th>
+          <th>種類</th>
+          <th>サイズ</th>
+          <th>更新日時</th>
+          <th>操作</th>
         </tr>
-        </thead>
-        <tbody id="file-list"></tbody>
+      </thead>
+      <tbody id="file-list"></tbody>
     </table>
-  <nav id="file-pagination" aria-label="ファイル一覧のページ切り替え" hidden>
-    <button id="file-page-prev" type="button">前へ</button>
-    <span id="file-page-status" aria-live="polite"></span>
-    <button id="file-page-next" type="button">次へ</button>
-  </nav>
+    <nav id="file-pagination" aria-label="ファイル一覧のページ切り替え" hidden>
+      <button id="file-page-prev" type="button">前へ</button>
+      <span id="file-page-status" aria-live="polite"></span>
+      <button id="file-page-next" type="button">次へ</button>
+    </nav>
+    <span id="upload-hint">ここにファイルをドラッグ＆ドロップ、またはボタンで選択</span>
+  </div>
 
   <input type="file" id="file-input" multiple style="display:none;" />
-  <span id="upload-hint">ここにファイルをドラッグ＆ドロップ、またはボタンで選択</span>
   <div id="upload-progress" style="display:none;"></div>
 </div>

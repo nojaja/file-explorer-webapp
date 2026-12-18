@@ -34,7 +34,13 @@ type UIState = {
 type ListResponse = { rootPathId?: string; path?: string; files: FileEntry[] };
 type Directory = { path: string; pattern?: string; rootPathId: string; canDelete: boolean };
 type FileListState = Directory & { files: FileEntry[]; selectedPaths: Set<string> };
-type ListRequest = { controller: AbortController; rootPathId?: string; path: string; pattern?: string };
+type ListRequest = {
+  controller: AbortController;
+  rootPathId?: string;
+  path: string;
+  pattern?: string;
+  searchPending: boolean;
+};
 type RenameTarget = {
   file: FileEntry;
   cell: HTMLTableCellElement;
@@ -210,11 +216,13 @@ export class FileManager {
    */
   async fetchFiles(path: string = '', pattern?: string) {
     this._bindPathForm();
+    const searchPending = pattern !== undefined || Boolean(this.listRequest?.searchPending);
     this.listRequest?.controller.abort();
     const controller = new AbortController();
     const rootPathId = this.uiState.selectedRootPath?.id;
-    const request = { controller, path, pattern, rootPathId };
+    const request = { controller, path, pattern, rootPathId, searchPending };
     this.listRequest = request;
+    if (searchPending) this._startSearchPending(pattern);
     try {
       const url = this._buildListUrl(path, pattern);
       console.log('[FileManager] fetchFiles リクエスト:', url);
@@ -226,8 +234,18 @@ export class FileManager {
         this._handleFetchFilesError(e);
       }
     } finally {
-      if (this.listRequest === request) this.listRequest = null;
+      this._finishListRequest(request);
     }
+  }
+
+  /**
+   * 最新の要求が完了したときだけ操作を再開する。
+   * @param request 完了した要求
+   */
+  _finishListRequest(request: ListRequest) {
+    if (this.listRequest !== request) return;
+    this.listRequest = null;
+    if (request.searchPending) this._setSearchPending(false);
   }
 
   /**
@@ -235,6 +253,10 @@ export class FileManager {
    * @returns 一覧の更新を待つ Promise
    */
   refreshFiles() {
+    const pendingSearch = this.listRequest;
+    if (pendingSearch?.pattern && this._isCurrentRequest(pendingSearch)) {
+      return this.fetchFiles(pendingSearch.path, pendingSearch.pattern);
+    }
     const list = this.fileList;
     if (list?.pattern && this._isDisplayedList(list)) return this.fetchFiles(list.path, list.pattern);
     return this.fetchFiles(this.uiState.currentPath);
@@ -247,6 +269,7 @@ export class FileManager {
     if (!form || !input) return;
     form.onsubmit = (event) => {
       event.preventDefault();
+      if (this.listRequest?.searchPending) return;
       const value = input.value || '/';
       const directory = this.uiState.currentPath.split('/').filter(Boolean).join('/');
       const path = value.startsWith('/') ? value : [directory, value].filter(Boolean).join('/');
@@ -257,6 +280,31 @@ export class FileManager {
         void this.changeDir(path.replace(/^\/|\/$/gu, ''));
       }
     };
+  }
+
+  /**
+   * 検索の開始を知らせ、結果が確定するまで既存の一覧を隠す。
+   * @param pattern 実行中のパターン。通常一覧への移動に切り替わった場合は未指定
+   */
+  _startSearchPending(pattern?: string) {
+    this._setSearchPending(true);
+    this._setSearchStatus(pattern ? `検索中… ${pattern}` : '一覧を読み込み中…');
+    const error = document.getElementById('error');
+    if (error) error.style.display = 'none';
+  }
+
+  /**
+   * 一覧の表示と検索ボタンの利用可否を切り替える。
+   * @param pending 一覧を切り替えている間は true
+   */
+  _setSearchPending(pending: boolean) {
+    const submit = document.querySelector<HTMLButtonElement>('#file-path-submit');
+    const results = document.getElementById('file-results');
+    if (submit) submit.disabled = pending;
+    if (results) {
+      results.hidden = pending;
+      results.setAttribute('aria-busy', String(pending));
+    }
   }
 
   /**
@@ -379,11 +427,22 @@ export class FileManager {
   _showSearchState(list: FileListState) {
     const input = document.querySelector<HTMLInputElement>('#file-path-input');
     if (input) input.value = list.pattern ?? `/${list.path.replace(/^\//u, '')}`;
-    const status = document.getElementById('file-search-status');
-    if (status) {
-      status.hidden = !list.pattern || list.files.length > 0;
-      status.textContent = status.hidden ? '' : '一致する項目がありません。';
+    if (!list.pattern) {
+      this._setSearchStatus('');
+      return;
     }
+    const count = list.files.length;
+    const emptyMessage = count ? '' : ' 一致する項目がありません。';
+    this._setSearchStatus(`検索結果 ${list.pattern}（${count.toLocaleString('ja-JP')}件）${emptyMessage}`);
+  }
+
+  /**
+   * 一覧の状態を画面と支援技術に伝える。
+   * @param message 検索中または検索結果を示すテキスト
+   */
+  _setSearchStatus(message: string) {
+    const status = document.getElementById('file-search-status');
+    if (status) status.textContent = message;
   }
 
   /**
@@ -996,8 +1055,7 @@ export class FileManager {
     if (pagination) pagination.hidden = true;
     const batchControls = document.getElementById('file-batch-controls');
     if (batchControls) batchControls.hidden = true;
-    const searchStatus = document.getElementById('file-search-status');
-    if (searchStatus) searchStatus.hidden = true;
+    this._setSearchStatus('');
   }
 
   /**

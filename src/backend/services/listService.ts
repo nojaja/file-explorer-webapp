@@ -2,6 +2,7 @@ import type { Dirent, Stats } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { getDefaultRootPath, getRootPathById } from './authorizationService.ts';
+import { toFileEntry } from './fileEntry.ts';
 import { findStorageEntries } from './findStorageEntries.ts';
 import { resolveStorageDirectory, resolveStoragePath } from './storagePath.ts';
 
@@ -25,13 +26,7 @@ export function getRootPathPhysicalDir(rootPathId: string) {
  * @param {string} rootPathId - ROOT_PATH ID（省略時はデフォルトROOT_PATH）
  * @returns {Object} - ファイル一覧とパス情報
  */
-type FileEntry = {
-  name: string;
-  type: 'dir' | 'file';
-  size: number | undefined;
-  mtime: string;
-  path: string;
-};
+type FileEntry = ReturnType<typeof toFileEntry>;
 
 type ListResult = {
   path: string;
@@ -39,24 +34,6 @@ type ListResult = {
   rootPathId: string;
   rootPath: string;
 };
-
-/**
- * 一覧表示に必要な項目を抽出し、ファイルシステムの型を API から隠す。
- * @param {string} name 一覧の表示名
- * @param {Dirent|Stats} entry 項目の種類を判定する情報
- * @param {import('node:fs').Stats} stat ファイル情報
- * @param {string} filePath 操作用の保存領域内パス
- * @returns {FileEntry} 一覧の項目
- */
-function toFileEntry(name: string, entry: Dirent | Stats, stat: Stats, filePath: string): FileEntry {
-  return {
-    name,
-    type: entry.isDirectory() ? 'dir' : 'file',
-    size: entry.isFile() ? stat.size : undefined,
-    mtime: stat.mtime.toISOString(),
-    path: filePath,
-  };
-}
 
 /**
  * 一覧の項目を取得し、走査中に読み取れなくなった項目だけをスキップする。
@@ -126,24 +103,19 @@ async function readFileEntries(rootDir: string, currentRelPath: string) {
 }
 
 /**
- * 検索を実行し、結果を一覧と同じ項目形式に変換する。
- * @param rootDir 保存領域の絶対パス
- * @param pattern ワイルドカード検索のパターン
- * @returns 検索起点と一覧の項目
- */
-async function readSearchEntries(rootDir: string, pattern: string) {
-  const { path, matches } = await findStorageEntries(rootDir, pattern);
-  return { path, files: matches.map(({ name, stat, path: filePath }) => toFileEntry(name, stat, stat, filePath)) };
-}
-
-/**
  * 保存領域と相対パスを解決して、API の一覧応答を組み立てる。
  * @param {string} relPath 一覧を取得する相対パス
  * @param {string|null} [rootPathId] 保存領域 ID。省略時は既定の保存領域を使う
  * @param {string} [pattern] ワイルドカード検索時の保存領域内パターン
+ * @param {AbortSignal} [signal] 検索の中断通知
  * @returns {Promise<ListResult>} 項目と保存領域の情報
  */
-export async function getList(relPath: string, rootPathId: string | null = null, pattern?: string) {
+export async function getList(
+  relPath: string,
+  rootPathId: string | null = null,
+  pattern?: string,
+  signal?: AbortSignal,
+) {
   rootPathId ||= getDefaultRootPath()?.id;
   if (!rootPathId) throw new Error('ROOT_PATHが設定されていません');
   const ROOT_PATH = getRootPathById(rootPathId);
@@ -153,7 +125,7 @@ export async function getList(relPath: string, rootPathId: string | null = null,
   const { path: currentRelPath, files } =
     pattern === undefined
       ? { path: listPath, files: await readFileEntries(rootDir, listPath) }
-      : await readSearchEntries(rootDir, pattern);
+      : await findStorageEntries(rootDir, pattern, signal);
   files.sort((a, b) => {
     if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
     return a.name.localeCompare(b.name);
