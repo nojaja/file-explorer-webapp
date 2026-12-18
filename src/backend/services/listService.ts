@@ -2,6 +2,7 @@ import type { Dirent, Stats } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { getDefaultRootPath, getRootPathById } from './authorizationService.ts';
+import { findStorageEntries } from './findStorageEntries.ts';
 import { resolveStorageDirectory, resolveStoragePath } from './storagePath.ts';
 /**
  * ROOT_PATH IDから物理パス（絶対パス）を返す
@@ -37,18 +38,19 @@ type ListResult = {
 
 /**
  * 一覧表示に必要な項目を抽出し、ファイルシステムの型を API から隠す。
- * @param {import('node:fs').Dirent} entry ディレクトリエントリ
+ * @param {string} name 一覧の表示名
+ * @param {Dirent|Stats} entry 項目の種類を判定する情報
  * @param {import('node:fs').Stats} stat ファイル情報
- * @param {string} currentRelPath 一覧の相対パス
+ * @param {string} filePath 操作用の保存領域内パス
  * @returns {FileEntry} 一覧の項目
  */
-function toFileEntry(entry: import('node:fs').Dirent, stat: import('node:fs').Stats, currentRelPath: string) {
+function toFileEntry(name: string, entry: Dirent | Stats, stat: Stats, filePath: string): FileEntry {
   return {
-    name: entry.name,
+    name,
     type: entry.isDirectory() ? 'dir' : 'file',
     size: entry.isFile() ? stat.size : undefined,
     mtime: stat.mtime.toISOString(),
-    path: path.join(currentRelPath, entry.name),
+    path: filePath,
   };
 }
 
@@ -80,27 +82,45 @@ async function readFileEntries(rootDir: string, currentRelPath: string) {
       console.warn(`ファイル/ディレクトリ ${entryPath} の情報取得に失敗し、スキップする: ${e.message}`);
       continue;
     }
-    files.push(toFileEntry(entry, stat, currentRelPath));
+    const filePath = path.join(currentRelPath, entry.name).split(path.sep).join('/');
+    files.push(toFileEntry(entry.name, entry, stat, filePath));
   }
-  return files.sort((a, b) => {
-    if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
-    return a.name.localeCompare(b.name);
-  });
+  return files;
+}
+
+/**
+ * 検索を実行し、結果を一覧と同じ項目形式に変換する。
+ * @param rootDir 保存領域の絶対パス
+ * @param pattern ワイルドカード検索のパターン
+ * @returns 検索起点と一覧の項目
+ */
+async function readSearchEntries(rootDir: string, pattern: string) {
+  const { path, matches } = await findStorageEntries(rootDir, pattern);
+  return { path, files: matches.map(({ name, stat, path: filePath }) => toFileEntry(name, stat, stat, filePath)) };
 }
 
 /**
  * 保存領域と相対パスを解決して、API の一覧応答を組み立てる。
  * @param {string} relPath 一覧を取得する相対パス
  * @param {string|null} [rootPathId] 保存領域 ID。省略時は既定の保存領域を使う
+ * @param {string} [pattern] ワイルドカード検索時の保存領域内パターン
  * @returns {Promise<ListResult>} 項目と保存領域の情報
  */
-export async function getList(relPath: string, rootPathId: string | null = null) {
+export async function getList(relPath: string, rootPathId: string | null = null, pattern?: string) {
   rootPathId ||= getDefaultRootPath()?.id;
   if (!rootPathId) throw new Error('ROOT_PATHが設定されていません');
   const ROOT_PATH = getRootPathById(rootPathId);
   if (!ROOT_PATH) throw new Error(`ROOT_PATH ID '${rootPathId}' が見つかりません`);
-  const currentRelPath = relPath ?? '';
-  const files = await readFileEntries(path.resolve(ROOT_PATH), currentRelPath);
+  const rootDir = path.resolve(ROOT_PATH);
+  const listPath = relPath ?? '';
+  const { path: currentRelPath, files } =
+    pattern === undefined
+      ? { path: listPath, files: await readFileEntries(rootDir, listPath) }
+      : await readSearchEntries(rootDir, pattern);
+  files.sort((a, b) => {
+    if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
   const result: ListResult = {
     path: currentRelPath,
     files,

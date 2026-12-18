@@ -1,5 +1,12 @@
 <div class="file-card">
-  <nav id="breadcrumb"></nav>
+  <nav id="breadcrumb">
+    <div id="breadcrumb-links"></div>
+    <form id="file-path-form" class="file-path-form">
+      <label for="file-path-input">ファイルパス</label>
+      <input id="file-path-input" type="text" value="/" placeholder="/var/log/*/access.log" spellcheck="false">
+      <button type="submit">移動・検索</button>
+    </form>
+  </nav>
   <div id="file-toolbar" class="file-toolbar">
     <button id="parent-btn" class="icon-btn" title="親フォルダへ"><span class="material-icons">arrow_upward</span></button>
     <button id="refresh-btn" class="refresh-btn" title="リフレッシュ"><span class="material-icons">refresh</span>リフレッシュ</button>
@@ -12,6 +19,7 @@
   </div>
   <div id="error" class="error" style="display:none;"></div>
   <div id="file-delete-result" role="status"></div>
+  <div id="file-search-status" role="status" hidden></div>
     <table id="file-table" style="display:none;">
         <thead>
         <tr>

@@ -58,9 +58,10 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-test('一覧取得はクエリの領域をセッションより優先して認可する', async () => {
-  await request(app).get('/list').query({ rootPathId: 'secondary' })
+test.each([{}, { pattern: '/logs/*' }])('一覧取得はクエリの領域をセッションより優先して認可する (%j)', async query => {
+  await request(app).get('/list').query({ ...query, rootPathId: 'secondary' })
     .set('test-user', mainUserEmail).set(selectedRootHeader, 'main').expect(403);
+  expect(fs.realpath).not.toHaveBeenCalled();
   expect(fs.readdir).not.toHaveBeenCalled();
 });
 

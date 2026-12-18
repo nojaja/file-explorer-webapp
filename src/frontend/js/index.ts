@@ -89,7 +89,7 @@ class App {
     }
 
     if (refreshBtn) {
-      refreshBtn.onclick = () => this.fileManager.fetchFiles(this.fileManager.uiState.currentPath);
+      refreshBtn.onclick = () => this.fileManager.refreshFiles();
     }
 
     // ファイルアップロード関連のイベント

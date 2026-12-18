@@ -186,14 +186,31 @@ tr:hover {
 }
 
 /* Breadcrumb styles */
+.file-path-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5em;
+  margin: 0.5em 0;
+}
+
+.file-path-form input {
+  flex: 1 1 16em;
+  min-width: 0;
+}
+
 .breadcrumb-item {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  padding: 0;
   color: #1976d2;
   cursor: pointer;
   text-decoration: underline;
   margin-right: 0.2em;
 }
 
-.breadcrumb-item:last-child {
+.breadcrumb-item:disabled {
   color: #333;
   text-decoration: none;
   cursor: default;

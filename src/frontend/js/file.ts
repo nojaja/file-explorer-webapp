@@ -31,10 +31,10 @@ type UIState = {
   userPermissions: Permission | null;
   rootPaths: RootPath[];
 };
-type ListResponse = { rootPathId?: string; files: FileEntry[] };
-type Directory = { path: string; rootPathId: string; canDelete: boolean };
+type ListResponse = { rootPathId?: string; path?: string; files: FileEntry[] };
+type Directory = { path: string; pattern?: string; rootPathId: string; canDelete: boolean };
 type FileListState = Directory & { files: FileEntry[]; selectableCount: number; selectedPaths: Set<string> };
-type ListRequest = { controller: AbortController; rootPathId?: string; path: string };
+type ListRequest = { controller: AbortController; rootPathId?: string; path: string; pattern?: string };
 type RenameTarget = {
   file: FileEntry;
   cell: HTMLTableCellElement;
@@ -206,24 +206,23 @@ export class FileManager {
   /**
    * ファイル一覧を取得
    * @param {string} path
+   * @param {string} [pattern] 保存領域のルートからの検索パターン
    */
-  async fetchFiles(path: string = '') {
+  async fetchFiles(path: string = '', pattern?: string) {
+    this._bindPathForm();
     this.listRequest?.controller.abort();
     const controller = new AbortController();
     const rootPathId = this.uiState.selectedRootPath?.id;
-    const request = { controller, path, rootPathId };
+    const request = { controller, path, pattern, rootPathId };
     this.listRequest = request;
     try {
-      const url = this._buildListUrl(path);
+      const url = this._buildListUrl(path, pattern);
       console.log('[FileManager] fetchFiles リクエスト:', url);
 
-      const res = await fetch(url, { credentials: 'include', signal: controller.signal });
-      if (!res.ok) throw new Error('ファイル一覧取得に失敗しました');
-      const data = await res.json();
-
-      await this._applyListResponse(data, path, rootPathId, controller.signal);
+      const data = await this._requestFileList(url, request);
+      await this._applyListResponse(data, request);
     } catch (e) {
-      if (!controller.signal.aborted && this.uiState.selectedRootPath?.id === rootPathId) {
+      if (this._isCurrentRequest(request)) {
         this._handleFetchFilesError(e);
       }
     } finally {
@@ -232,14 +231,45 @@ export class FileManager {
   }
 
   /**
+   * 検索中は入力済みのパターンを使い、それ以外は現在のフォルダを更新する。
+   * @returns 一覧の更新を待つ Promise
+   */
+  refreshFiles() {
+    const list = this.fileList;
+    if (list?.pattern && this._isDisplayedList(list)) return this.fetchFiles(list.path, list.pattern);
+    return this.fetchFiles(this.uiState.currentPath);
+  }
+
+  /** パス入力を現在の保存領域内の移動または検索に接続する。 */
+  _bindPathForm() {
+    const form = document.querySelector<HTMLFormElement>('#file-path-form');
+    const input = document.querySelector<HTMLInputElement>('#file-path-input');
+    if (!form || !input) return;
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      const value = input.value || '/';
+      const directory = this.uiState.currentPath.split('/').filter(Boolean).join('/');
+      const path = value.startsWith('/') ? value : [directory, value].filter(Boolean).join('/');
+      if (path.includes('*')) {
+        const pattern = path.startsWith('/') ? path : `/${path}`;
+        void this.fetchFiles(directory, pattern);
+      } else {
+        void this.changeDir(path.replace(/^\/|\/$/gu, ''));
+      }
+    };
+  }
+
+  /**
    * list API の URL を組み立てる
    * @param {string} path
+   * @param {string} [pattern] ワイルドカード検索時のパターン
    * @returns {string}
    */
-  _buildListUrl(path: string = '') {
+  _buildListUrl(path: string = '', pattern?: string) {
     let url = `./api/list`;
     const params = new URLSearchParams();
-    if (path) params.append('path', path);
+    if (pattern !== undefined) params.append('pattern', pattern);
+    else if (path) params.append('path', path);
     if (this.uiState.selectedRootPath && this.uiState.selectedRootPath.id) {
       params.append('rootPathId', this.uiState.selectedRootPath.id);
     }
@@ -248,25 +278,43 @@ export class FileManager {
   }
 
   /**
+   * 一覧を要求し、検索エラーでは API のメッセージを表示できるようにする。
+   * @param url 一覧 API の URL
+   * @param request 要求の状態
+   * @returns 一覧 API の応答
+   */
+  async _requestFileList(url: string, request: ListRequest): Promise<ListResponse> {
+    const response = await fetch(url, { credentials: 'include', signal: request.controller.signal });
+    if (response.ok) return response.json();
+    const error = request.pattern ? await response.json().catch(() => null) : null;
+    throw new Error(error?.error || 'ファイル一覧取得に失敗しました');
+  }
+
+  /**
+   * 要求開始後に別の一覧や保存領域へ移動していないかを確認する。
+   * @param request 要求の状態
+   * @returns 応答を現在の一覧に反映できるかどうか
+   */
+  _isCurrentRequest(request: ListRequest) {
+    return !request.controller.signal.aborted && this.uiState.selectedRootPath?.id === request.rootPathId;
+  }
+
+  /**
    * API レスポンスを UI に適用する一連の処理
    * @param data 一覧 API の応答
-   * @param {string} path
-   * @param selectedRootPathId 要求を開始した時点の保存領域 ID
-   * @param signal 処理の中断を通知するシグナル
+   * @param request 一覧を要求した時点の情報
    */
-  async _applyListResponse(
-    data: ListResponse,
-    path: string,
-    selectedRootPathId: string | undefined,
-    signal: AbortSignal,
-  ) {
-    const isCurrent = () => !signal.aborted && this.uiState.selectedRootPath?.id === selectedRootPathId;
+  async _applyListResponse(data: ListResponse, request: ListRequest) {
+    const { pattern, rootPathId: selectedRootPathId } = request;
+    const path = pattern ? (data.path ?? '') : request.path;
+    const isCurrent = () => this._isCurrentRequest(request);
     if (!isCurrent()) return;
 
     const rootPathId = data.rootPathId ?? selectedRootPathId;
     const permissions = rootPathId ? await this.fetchUserPermissionsForRootPath(rootPathId) : null;
     const { list, page } = this._buildFileList(data.files, {
       path,
+      pattern,
       rootPathId,
       canDelete: permissions?.canDelete ?? true,
     });
@@ -274,12 +322,22 @@ export class FileManager {
 
     this.uiState.currentPath = path;
     this.uiState.userPermissions = permissions;
+    await this._updateListNavigation(list, isCurrent);
+  }
+
+  /**
+   * 一覧の適用後にパス表示と移動のための操作を更新する。
+   * @param list 表示中の一覧
+   * @param isCurrent 最新の要求を表示しているか確認する関数
+   */
+  async _updateListNavigation(list: FileListState, isCurrent: () => boolean) {
     this._syncLocationHash();
     this.updateUploadAreaVisibility();
     this.renderParentButton();
     this._showFileTable();
+    this._showSearchState(list);
     window.app?.setupEventListeners?.();
-    await this.renderBreadcrumb(path ? path.split('/') : [], isCurrent);
+    await this.renderBreadcrumb(list.path ? list.path.split('/') : [], isCurrent);
   }
 
   /**
@@ -290,7 +348,10 @@ export class FileManager {
    */
   _buildFileList(files: FileEntry[], directory: Directory) {
     const previous = this.fileList;
-    const sameDirectory = previous?.rootPathId === directory.rootPathId && previous?.path === directory.path;
+    const sameDirectory =
+      previous?.rootPathId === directory.rootPathId &&
+      previous?.path === directory.path &&
+      previous?.pattern === directory.pattern;
     const list = {
       ...directory,
       files,
@@ -310,6 +371,20 @@ export class FileManager {
     if (main) main.style.display = '';
     if (fileTable) fileTable.style.display = '';
     if (errorDiv) errorDiv.style.display = 'none';
+  }
+
+  /**
+   * パス入力と検索結果のメッセージを一覧に合わせる。
+   * @param list 表示中のファイル一覧
+   */
+  _showSearchState(list: FileListState) {
+    const input = document.querySelector<HTMLInputElement>('#file-path-input');
+    if (input) input.value = list.pattern ?? `/${list.path.replace(/^\//u, '')}`;
+    const status = document.getElementById('file-search-status');
+    if (status) {
+      status.hidden = !list.pattern || list.files.length > 0;
+      status.textContent = status.hidden ? '' : '一致する項目がありません。';
+    }
   }
 
   /**
@@ -559,7 +634,7 @@ export class FileManager {
     if (!confirm(`選択したファイル ${count}件を削除しますか？`)) return;
 
     const result = document.getElementById('file-delete-result');
-    const isCurrent = () => result.isConnected && this._isDeleteResultCurrent(list);
+    const isCurrent = () => result.isConnected && this._isCurrentList(list);
     this._cancelRename();
     this.deleteInProgress = true;
     this._updateDeleteControls();
@@ -577,7 +652,7 @@ export class FileManager {
 
       list.selectedPaths.clear();
       for (const failure of data.failures) list.selectedPaths.add(failure.path);
-      await this.fetchFiles(list.path);
+      await this.refreshFiles();
       if (isCurrent()) this._showDeleteResult(result, data);
     } catch (error) {
       if (isCurrent()) result.textContent = error.message;
@@ -600,21 +675,21 @@ export class FileManager {
       !this.renameTarget?.pending &&
       count > 0 &&
       count <= MAX_DELETE_SELECTION &&
-      this._isDeleteResultCurrent(list)
+      this._isCurrentList(list)
     );
   }
 
   /**
-   * 削除の応答が現在の保存領域とディレクトリに対応するかを確認する。
+   * ファイル操作の応答が表示中の一覧と取得中の要求に対応するかを確認する。
    * @param list 画面のファイル一覧状態
-   * @returns 削除結果を現在の一覧に表示できるかどうか
+   * @returns 操作結果を現在の一覧に反映できるかどうか
    */
-  _isDeleteResultCurrent(list: FileListState) {
+  _isCurrentList(list: FileListState) {
     const requested = this.listRequest ?? list;
     return (
       this._isDisplayedList(list) &&
       this.fileList.selectedPaths === list.selectedPaths &&
-      requested.path === list.path &&
+      (list.pattern ? requested.pattern === list.pattern : !requested.pattern && requested.path === list.path) &&
       requested.rootPathId === list.rootPathId
     );
   }
@@ -657,7 +732,7 @@ export class FileManager {
       '<button type="button" class="icon-btn" title="キャンセル"><span class="material-icons">close</span></button>';
     const input = cell.querySelector('input');
     const [confirmButton, cancelButton] = cell.querySelectorAll('button');
-    input.value = file.name;
+    input.value = file.name.split('/').at(-1);
     this.renameTarget = { file, cell, nodes, input };
     confirmButton.onclick = () => this._confirmRename();
     cancelButton.onclick = () => this._cancelRename();
@@ -688,7 +763,8 @@ export class FileManager {
     const newName = input.value.trim();
     if (!newName) return alert('ファイル名は空にできません');
     if (/[/\\:*?"<>|]/.test(newName)) return alert('ファイル名に不正な文字が含まれています');
-    if (list.files.some((entry) => entry !== file && entry.name === newName)) {
+    const parent = file.name.slice(0, file.name.lastIndexOf('/') + 1);
+    if (list.files.some((entry) => entry !== file && entry.name === parent + newName)) {
       return alert('同名のファイルが既に存在します');
     }
     target.pending = true;
@@ -701,7 +777,7 @@ export class FileManager {
         credentials: 'include',
       });
       if (!res.ok) throw new Error('リネームに失敗しました');
-      if (this._isDisplayedList(list)) await this.fetchFiles(list.path);
+      if (this._isCurrentList(list)) await this.refreshFiles();
     } catch (error) {
       alert(error.message);
       if (this.renameTarget === target) this._cancelRename();
@@ -719,6 +795,7 @@ export class FileManager {
   _isDisplayedList(list: FileListState) {
     return (
       this.fileList?.path === list.path &&
+      this.fileList?.pattern === list.pattern &&
       this.fileList?.rootPathId === list.rootPathId &&
       (!this.uiState.selectedRootPath || this.uiState.selectedRootPath.id === list.rootPathId)
     );
@@ -730,8 +807,12 @@ export class FileManager {
    * @param isCurrent 画面が現在の要求を表示しているか確認する関数
    */
   async renderBreadcrumb(pathArr: string[], isCurrent = () => true) {
-    const bc = document.getElementById('breadcrumb');
+    const bc = document.getElementById('breadcrumb-links');
     if (!bc) return;
+    bc.onclick = (event) => {
+      const button = (event.target as Element).closest<HTMLButtonElement>('button[data-path]');
+      if (button && !button.disabled) void this.changeDir(button.dataset.path);
+    };
 
     // パンくずリスト用のデータを準備
     const breadcrumbs = [];
@@ -757,7 +838,7 @@ export class FileManager {
     });
 
     try {
-      const html = await renderTemplate('breadcrumb', { breadcrumbs });
+      const html = await renderTemplate('breadcrumb', { breadcrumbs, searching: Boolean(this.fileList?.pattern) });
       if (isCurrent()) bc.innerHTML = html;
     } catch (error) {
       console.error('パンくずリストテンプレートレンダリングエラー:', error);
@@ -868,11 +949,12 @@ export class FileManager {
 
     if (!confirm(`${path} を削除しますか？`)) return;
 
+    const list = this.fileList;
     try {
       const url = this._buildDeleteUrl(path);
       const res = await fetch(url, { method: 'DELETE' });
       if (res.ok) {
-        await this.fetchFiles(this.uiState.currentPath);
+        if (list && this._isCurrentList(list)) await this.refreshFiles();
         return;
       }
       const err = await res.json();
@@ -913,6 +995,8 @@ export class FileManager {
     if (pagination) pagination.hidden = true;
     const batchControls = document.getElementById('file-batch-controls');
     if (batchControls) batchControls.hidden = true;
+    const searchStatus = document.getElementById('file-search-status');
+    if (searchStatus) searchStatus.hidden = true;
   }
 
   /**
@@ -989,7 +1073,7 @@ export class FileManager {
     const data = await res.json();
     if (res.ok && data.success) {
       this._setUploadProgress(uploadProgress, `アップロード完了: ${data.uploaded.join(', ')}`);
-      await this.fetchFiles(this.uiState.currentPath);
+      await this.refreshFiles();
     } else {
       this._setUploadProgress(uploadProgress, `アップロード失敗: ${data.error || '不明なエラー'}`);
     }

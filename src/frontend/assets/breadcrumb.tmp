@@ -1,10 +1,10 @@
 {{#each breadcrumbs}}
-<span class="breadcrumb-item {{#if @last}}current{{/if}} {{#if isRootPath}}root-path{{/if}}" 
-     {{#unless @last}}onclick="changeDir('{{path}}')" style="cursor:pointer;"{{/unless}}>
+<button type="button" class="breadcrumb-item {{#if @last}}current{{/if}} {{#if isRootPath}}root-path{{/if}}"
+        data-path="{{path}}" {{#if @last}}{{#unless ../searching}}disabled aria-current="page"{{/unless}}{{/if}}>
   {{#if isRootPath}}
     <span class="material-icons">folder_special</span>
   {{/if}}
   {{name}}
-</span>
+</button>
 {{#unless @last}}<span class="breadcrumb-separator">›</span>{{/unless}}
 {{/each}}

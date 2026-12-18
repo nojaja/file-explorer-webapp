@@ -82,6 +82,38 @@ describe('ファイル一覧のページ分割', () => {
     vi.restoreAllMocks();
   });
 
+  it('パンくずから検索して相対表示名と操作用パスを使い、更新でも条件を維持する', async () => {
+    const pattern = '/var/log/2026*/*.log';
+    const name = '2026-a/access.log';
+    const path = 'var/log/2026-a/access.log';
+    respondToList = url => {
+      const params = new URL(url, location.href).searchParams;
+      return Response.json(params.has('pattern')
+        ? { path: 'var/log', files: [{ ...files[0], name, path }] }
+        : { files });
+    };
+    await router.pageGen('main');
+    await manager.fetchFiles('');
+    const input = document.querySelector<HTMLInputElement>('#main-content #breadcrumb #file-path-input');
+    input.value = pattern;
+    input.form.requestSubmit();
+    await vi.waitFor(() => expect(rows()[0].cells[0].textContent).toContain(name));
+    expect(input.value).toBe(pattern);
+    expect(manager.uiState.currentPath).toBe('var/log');
+    const download = rows()[0].querySelector<HTMLAnchorElement>('.download-link');
+    expect(new URL(download.href).searchParams.get('path')).toBe(path);
+    await manager.refreshFiles();
+    expect(new URL(String(listCalls().at(-1)[0]), location.href).searchParams.get('pattern')).toBe(pattern);
+    document.querySelector<HTMLButtonElement>('#breadcrumb .current').click();
+    await vi.waitFor(() => expect(input.value).toBe('/var/log'));
+    expect(new URL(String(listCalls().at(-1)[0]), location.href).searchParams.has('pattern')).toBe(false);
+
+    input.value = '**/*foo*/';
+    input.form.requestSubmit();
+    await vi.waitFor(() => expect(input.value).toBe('/var/log/**/*foo*/'));
+    expect(new URL(String(listCalls().at(-1)[0]), location.href).searchParams.get('pattern')).toBe('/var/log/**/*foo*/');
+  });
+
   it('800件を1回のリクエストで削除し、部分失敗後に一覧を1回更新する', async () => {
     const paths = files.map(file => file.path);
     const failed = files[0];
