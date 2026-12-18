@@ -486,7 +486,9 @@ export class FileManager {
     const selectAll = document.getElementById('file-select-all') as HTMLInputElement;
     selectAll.onchange = () => this._selectAllFiles(selectAll.checked);
     document.getElementById('file-delete-selected').onclick = () => this._deleteSelectedFiles();
-    document.getElementById('file-batch-controls').hidden = !list.canDelete || !list.selectableCount;
+    const hideBatchControls = !list.canDelete || !list.selectableCount;
+    selectAll.hidden = hideBatchControls;
+    document.getElementById('file-batch-controls').hidden = hideBatchControls;
     this._updateDeleteControls();
   }
 
@@ -545,7 +547,7 @@ export class FileManager {
         this.deleteFile(file.path);
         break;
       case 'rename':
-        if (!this.deleteInProgress) this._startRename(file, row.cells[0]);
+        if (!this.deleteInProgress) this._startRename(file, row.cells[1]);
         break;
     }
   }

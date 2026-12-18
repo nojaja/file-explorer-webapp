@@ -135,6 +135,11 @@ th {
   font-weight: 600;
 }
 
+.file-select-cell {
+  width: 1%;
+  text-align: center;
+}
+
 tr:hover {
   background: #f1f8ff;
 }
@@ -214,35 +219,6 @@ tr:hover {
   color: #333;
   text-decoration: none;
   cursor: default;
-}
-
-/* Refresh button styles */
-.refresh-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3em;
-  background: #1976d2;
-  color: #fff;
-  border: none;
-  border-radius: 4px;
-  padding: 0.5em 1.2em;
-  font-size: 1rem;
-  font-weight: 500;
-  cursor: pointer;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
-  transition:
-    background 0.2s,
-    box-shadow 0.2s;
-}
-
-.refresh-btn:hover {
-  background: #1565c0;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
-}
-
-.refresh-btn .material-icons {
-  font-size: 1.2em;
-  vertical-align: middle;
 }
 
 /* 2カラムレイアウト */
@@ -354,8 +330,7 @@ tr:hover {
   text-decoration: underline;
 }
 .file-toolbar .icon-btn,
-.file-toolbar .refresh-btn,
-.file-toolbar .upload-btn {
+.file-toolbar-button {
   font-size: 1.1em;
   padding: 0.7em 1.5em;
   border-radius: 6px;
@@ -381,27 +356,28 @@ tr:hover {
   opacity: 0.5;
   pointer-events: none;
 }
-.file-toolbar .refresh-btn {
+.file-toolbar-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
   background: #1976d2;
   border: 1.5px solid #1976d2;
   color: #fff;
+  cursor: pointer;
   transition:
     background 0.2s,
     box-shadow 0.2s;
 }
-.file-toolbar .refresh-btn:hover {
+.file-toolbar-button:hover:not(:disabled) {
   background: #1565c0;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
 }
-.file-toolbar .upload-btn {
-  background: #1976d2;
-  border: 1.5px solid #1976d2;
-  color: #fff;
-  transition:
-    background 0.2s,
-    box-shadow 0.2s;
+.file-toolbar-button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
-.file-toolbar .upload-btn:hover {
-  background: #1565c0;
+.file-toolbar-button .material-icons {
+  font-size: 1.2em;
 }
 /* ログイン状態バッジ */
 #login-status {

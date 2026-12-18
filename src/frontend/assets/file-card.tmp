@@ -4,16 +4,15 @@
     <form id="file-path-form" class="file-path-form">
       <label for="file-path-input">ファイルパス</label>
       <input id="file-path-input" type="text" value="/" placeholder="/var/log/*/access.log" spellcheck="false">
-      <button type="submit">移動・検索</button>
+      <button class="file-toolbar-button" type="submit">移動・検索</button>
     </form>
   </nav>
   <div id="file-toolbar" class="file-toolbar">
     <button id="parent-btn" class="icon-btn" title="親フォルダへ"><span class="material-icons">arrow_upward</span></button>
-    <button id="refresh-btn" class="refresh-btn" title="リフレッシュ"><span class="material-icons">refresh</span>リフレッシュ</button>
-    <button id="upload-btn" class="upload-btn"><span class="material-icons">upload</span>アップロード</button>
+    <button id="refresh-btn" class="file-toolbar-button" title="リフレッシュ"><span class="material-icons">refresh</span>リフレッシュ</button>
+    <button id="upload-btn" class="file-toolbar-button"><span class="material-icons">upload</span>アップロード</button>
     <div id="file-batch-controls" hidden>
-      <label><input id="file-select-all" type="checkbox"> すべてのファイルを選択</label>
-      <button id="file-delete-selected" type="button" disabled>選択したファイルを削除</button>
+      <button id="file-delete-selected" class="file-toolbar-button" type="button" disabled>選択したファイルを削除</button>
       <span id="file-selection-count" aria-live="polite"></span>
     </div>
   </div>
@@ -23,6 +22,7 @@
     <table id="file-table" style="display:none;">
         <thead>
         <tr>
+            <th class="file-select-cell" scope="col"><input id="file-select-all" type="checkbox" title="すべてのファイルを選択" hidden></th>
             <th>名前</th>
             <th>種類</th>
             <th>サイズ</th>

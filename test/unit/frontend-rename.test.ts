@@ -55,6 +55,6 @@ describe('リネームUI', () => {
   it('キャンセルで元に戻る', () => {
     click('[title="キャンセル"]');
     expect(input()).toBeNull();
-    expect(document.querySelector('#file-list td').textContent).toContain(file.name);
+    expect(document.querySelector('#file-list td:nth-child(2)').textContent).toContain(file.name);
   });
 });

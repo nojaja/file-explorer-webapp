@@ -97,7 +97,7 @@ describe('ファイル一覧のページ分割', () => {
     const input = document.querySelector<HTMLInputElement>('#main-content #breadcrumb #file-path-input');
     input.value = pattern;
     input.form.requestSubmit();
-    await vi.waitFor(() => expect(rows()[0].cells[0].textContent).toContain(name));
+    await vi.waitFor(() => expect(rows()[0].cells[1].textContent).toContain(name));
     expect(input.value).toBe(pattern);
     expect(manager.uiState.currentPath).toBe('var/log');
     const download = rows()[0].querySelector<HTMLAnchorElement>('.download-link');
@@ -123,9 +123,12 @@ describe('ファイル一覧のページ分割', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true);
     await router.pageGen('main');
     await manager.fetchFiles('folder');
-    button('file-select-all').click();
+    const selectAll = button('file-select-all');
+    expect(selectAll.closest('th')).toBe(document.querySelector('#file-table thead th:first-child'));
+    expect(selectAll.title).toBe('すべてのファイルを選択');
+    selectAll.click();
     await clickPage(nextPageId, manager);
-    expect(rows()[0].querySelector<HTMLInputElement>('[data-file-select]').checked).toBe(true);
+    expect(rows()[0].cells[0].querySelector<HTMLInputElement>('[data-file-select]').checked).toBe(true);
     const deletion = vi.spyOn(manager, '_deleteSelectedFiles');
     button(deleteSelectedId).click();
     expect(button(deleteSelectedId).disabled).toBe(true);
@@ -177,7 +180,7 @@ describe('ファイル一覧のページ分割', () => {
     expect(button(previousPageId)).toHaveProperty('disabled', true);
     for (let page = 1; page <= 8; page++) {
       expect(rows()).toHaveLength(100);
-      names.push(...rows().map(row => row.cells[0].textContent.trim().split(/\s+/).at(-1)));
+      names.push(...rows().map(row => row.cells[1].textContent.trim().split(/\s+/).at(-1)));
       await clickPage(nextPageId, manager);
     }
     expect(names).toEqual(files.map(file => file.name));
