@@ -1,5 +1,5 @@
 {
-  "main": "build/bundle.js",
+  "main": "build/bundle.cjs",
   "output": "sea-prep.blob",
   "disableExperimentalSEAWarning": true
 }

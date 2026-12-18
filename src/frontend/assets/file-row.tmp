@@ -1,5 +1,12 @@
 {{#each files}}
 <tr data-file-index="{{@index}}">
+  <td class="file-select-cell">
+    {{#if ../canDelete}}
+      {{#unless isDir}}
+        <input type="checkbox" data-file-select aria-label="{{name}} を選択">
+      {{/unless}}
+    {{/if}}
+  </td>
   <td>
     {{#if isDir}}
       <span class="material-icons" style="vertical-align:middle;color:#ffa000;">folder</span>
@@ -13,11 +20,6 @@
   <td>{{size}}</td>
   <td>{{mtime}}</td>
   <td class="actions">
-    {{#if ../canDelete}}
-      {{#unless isDir}}
-        <input type="checkbox" data-file-select aria-label="{{name}} を選択">
-      {{/unless}}
-    {{/if}}
     {{#if isDir}}
       <a class="icon-btn" title="zipダウンロード" href="{{downloadUrl}}" download target="_blank" rel="noopener">
         <span class="material-icons">archive</span>

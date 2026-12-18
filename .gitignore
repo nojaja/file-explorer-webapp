@@ -138,9 +138,12 @@ dist
 /copilot_docs
 /data/gitlab
 /playwright-report
-/docs
+/docs/*
+!/docs/spec/
+.mutator/
 /doc
 /test-results
 /build
+/sea-prep.blob
 /conf/authorization-provider-config.json
 data/*
