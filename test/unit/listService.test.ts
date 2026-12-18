@@ -3,6 +3,7 @@ import * as listService from '../../src/backend/services/listService.ts';
 import * as authz from '../../src/backend/services/authorizationService.ts';
 import path from 'path';
 import fs from 'fs/promises';
+import { vi } from 'vitest';
 
 describe('listService', () => {
   let testRootId;
@@ -30,6 +31,23 @@ describe('listService', () => {
     const result = await listService.getList('', testRootId);
     expect(result.files.some(f => f.name === 'file1.txt')).toBe(true);
     expect(result.files.some(f => f.name === 'subdir')).toBe(true);
+  });
+
+  it('メタデータを取得できない項目だけを一覧から除外する', async () => {
+    const originalLstat = fs.lstat;
+    const lstat = vi.spyOn(fs, 'lstat').mockImplementation(async (filePath, options) => {
+      if (filePath === path.join(testDir, 'file1.txt')) throw new Error('列挙後にファイルが消失');
+      return originalLstat(filePath, options);
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const result = await listService.getList('', testRootId);
+      expect(result.files.map(({ name }) => name)).toEqual(['subdir']);
+      expect(warn).toHaveBeenCalledOnce();
+    } finally {
+      lstat.mockRestore();
+      warn.mockRestore();
+    }
   });
 
   it('不正なパスでエラー', async () => {
